@@ -90,7 +90,7 @@ Nikita Nathania Rudy \hspace{1em} Josh Villas\\[0.5em]
 %==============================================================================
 \begin{abstract}
 % TODO [Writing lead]: Replace the last two sentences once the model evaluation has run.
-Grading the proofs students write in theory courses such as CSC236 is slow and inconsistent across teaching assistants (TAs), and privacy rules prevent sending student work to commercial LLM APIs. A locally hosted open-weights model avoids that, but fine-tuning one requires graded student answers, which cannot be taken from real coursework. InstructLab's LAB method instead generates training data with a teacher model from a small taxonomy of seed examples. We find that its default skills pipeline is a poor fit for rubric grading: it rewrites the rubric along with the question, produces mostly correct answers, and leaves every label to the teacher's judgement. We describe the pipeline we built in its place. We expand the grading seeds to 48 original questions, each with one machine-checked rubric, keep every rubric fixed during generation, and replace teacher grading with \emph{grade-first} generation, implemented as custom InstructLab pipeline blocks: each synthetic answer's grade is chosen before the answer is written, flawed answers are made by rewriting only the parts of a correct reference answer that nothing else depends on, and DFA and regular-expression answers are built and graded by code. After cleaning, the training file for the grading stage holds 1,948 graded answers. On a held-out sample of 40 generated answers audited criterion by criterion, the generated levels matched the audited levels on 126 of 129 criteria (97.7\%, QWK 0.986). We fine-tune Qwen3.8-27B with LoRA on this data on a national research cluster and serve it in \gradeai{}, a grading assistant that keeps student work on institutional infrastructure and sends uncertain grades to TAs. \ph{On our held-out benchmark the adapter reaches X\% criterion-level agreement with the reference labels, against Y\% for the base model.}
+Grading the proofs students write in theory courses such as CSC236 is slow and inconsistent across teaching assistants (TAs), and privacy rules prevent sending student work to commercial LLM APIs. A locally hosted open-weights model avoids that, but fine-tuning one requires graded student answers, which cannot be taken from real coursework. InstructLab's LAB method instead generates training data with a teacher model from a small taxonomy of seed examples. We find that its default skills pipeline is a poor fit for rubric grading: it rewrites the rubric along with the question, produces mostly correct answers, and leaves every label to the teacher's judgement. We describe the pipeline we built in its place. We expand the grading seeds to 48 original questions, each with one machine-checked rubric, keep every rubric fixed during generation, and replace teacher grading with \emph{grade-first} generation, implemented as custom InstructLab pipeline blocks: each synthetic answer's grade is chosen before the answer is written, flawed answers are made by rewriting only the parts of a correct reference answer that nothing else depends on, and DFA and regular-expression answers are built and graded by code. After cleaning, the training file for the grading stage holds 1,948 graded answers. On a held-out sample of 40 generated answers audited criterion by criterion, the generated levels matched the audited levels on 126 of 129 criteria (97.7\%, QWK 0.986). We fine-tune Qwen3.8-27B with LoRA on this data on a national research cluster and serve it in \gradeai{}, a grading assistant that keeps student work on institutional infrastructure and sends uncertain grades to TAs. On held-out answers to the training questions the adapter reaches 95.3\% criterion-level agreement with the reference labels, against 81.4\% for the base model, and on new questions 91.4\% against 88.0\%.
 \end{abstract}
 
 \noindent\textbf{Keywords:} InstructLab, synthetic data generation, automated grading, mathematical proofs, rubrics, LoRA, human-in-the-loop, privacy, educational ethics.
@@ -328,11 +328,15 @@ Proof structure and \LaTeX{} skills (phase 2) & 18 & \ph{XXX} & \ph{XXX}\\
 \end{table}
 
 \subsection{LoRA Fine-Tuning}\label{sec:lora}
-The base model is Qwen3.8-27B~\cite{qwen38}, an open-weights model that also reads images; we train only its language layers. We fine-tune with LoRA~\cite{hu2022lora} using Unsloth~\cite{unsloth} and TRL's \texttt{SFTTrainer}~\cite{trl} (\file{training/train_lora.py}). LoRA freezes the pretrained weights $W_0\in\mathbb{R}^{d\times k}$ and learns a low-rank update, so a layer computes $h = W_0x + \frac{\alpha}{r}BAx$ with $B\in\mathbb{R}^{d\times r}$, $A\in\mathbb{R}^{r\times k}$ and $r\ll\min(d,k)$; only $A$ and $B$ are trained, and the adapter is small enough to store and serve on top of the shared base model. We apply LoRA to the attention and MLP projections with rank $r=16$, $\alpha=16$ and no dropout, on the 16-bit model (QLoRA~\cite{dettmers2023qlora} is the fallback if memory runs out), with a maximum length of 4,096 tokens (some InstructLab examples exceed 2,048), 2 epochs, learning rate $2\times10^{-4}$ with 10 warm-up steps, batch size 1 with 4 gradient-accumulation steps, 8-bit AdamW and seed 3407. The loss is computed on the assistant's reply only. Following LAB's phased training, stage~1 trains a new adapter on the knowledge data, and stage~2 continues training that adapter on the grading data (\texttt{start\_from}).
+The base model is Qwen3.8-27B~\cite{qwen38}, an open-weights model that also reads images; we train only its language layers. We fine-tune with LoRA~\cite{hu2022lora} using Unsloth~\cite{unsloth} and TRL's \texttt{SFTTrainer}~\cite{trl} (\file{training/train_lora.py}). LoRA freezes the pretrained weights $W_0\in\mathbb{R}^{d\times k}$ and learns a low-rank update, so a layer computes $h = W_0x + \frac{\alpha}{r}BAx$ with $B\in\mathbb{R}^{d\times r}$, $A\in\mathbb{R}^{r\times k}$ and $r\ll\min(d,k)$; only $A$ and $B$ are trained, and the adapter is small enough to store and serve on top of the shared base model. We apply LoRA to the attention and MLP projections with rank $r=16$, $\alpha=16$ and no dropout, on the 16-bit model (QLoRA~\cite{dettmers2023qlora} is the fallback if memory runs out), with a maximum length of 4,096 tokens (some InstructLab examples exceed 2,048), 2 epochs, learning rate $2\times10^{-4}$ with 10 warm-up steps, batch size 1 with 4 gradient-accumulation steps, 8-bit AdamW and seed 3407. The loss is computed on the assistant's reply only. Following LAB's phased training, stage~1 trains a new adapter on the knowledge data, and stage~2 continues training that adapter on the grading data (\texttt{start\_from}). Both stages use the same settings, and the adapter has 116.7M trainable parameters (0.42\% of the model). Stage~1 took 8,862 steps in 5\,h\,44\,min, and stage~2 of the final adapter took 2,048 steps in 1\,h\,41\,min (about 3\,s per step), each on one H100 with a peak of 55--56\,GiB of GPU memory.
 % Source: training/lora.yaml, training/train_lora.py.
+% Steps, times and peak memory: Fir logs ~/train-lora-1040737.log (stage 1) and ~/train-lora-4236978.log (stage 2, v2clean);
+% trainable parameters from the first test run (job 66839319). The settings.yaml saved in each adapter folder matches training/lora.yaml apart from data, output and start_from.
 
-We also tested InstructLab's own trainer (\texttt{ilab model train}, \texttt{instructlab-training} 0.10.4) on this model. Its default FSDP backend crashed before training, so the test used DeepSpeed; its default LoRA targets would train only the 16 layers with full attention and skip the other 48, which use linear attention, so we listed every projection explicitly; and each of its checkpoints is a full 54\,GB copy of the model. We therefore use Unsloth and TRL for our adapters.
-\todo{}{Confirm which trainer and which data files produced the adapter evaluated in \cref{sec:results}, and name the adapter folder.}
+We also tested InstructLab's own trainer (\texttt{ilab model train}, \texttt{instructlab-training} 0.10.4) on this model. Its default FSDP backend crashed before training started. Its default LoRA targets would also train only the 16 layers with full attention and skip the other 48, which use linear attention, and each of its checkpoints is a full 54\,GB copy of the model. We prepared a second test with DeepSpeed and every projection listed explicitly (\file{jobs/test_ilab_train.sh}) but did not complete it, and use Unsloth and TRL for our adapters instead.
+% The DeepSpeed test never produced a log on Fir (checked during the project), so no result is claimed for it.
+
+The adapter evaluated in \cref{sec:results} is \file{stage2_v2clean_2026-11-15}: stage~1 (\file{stage1_2026-10-28}) followed by stage~2 on \file{data/generated/stage2_v2clean_2026-11-15/train.jsonl}, trained with Unsloth and TRL as above.
 
 \subsection{Output Format and Deterministic Scoring}\label{sec:schema}
 The model is trained to produce the format of the seeds: a \texttt{**Grade:**} line, one feedback line per criterion of the form \texttt{- C2 Induction hypothesis: partial (2/3). <one-sentence reason>}, and a \texttt{Total:} line. In the training data, the levels come from the grade-first targets and the points and total are computed by code from the rubric, so the model never sees a label whose arithmetic is wrong. At evaluation, \file{eval/parse.py} reads every criterion line and checks it against the rubric: a criterion that is missing, repeated, at an unknown level or with points that do not match its level counts as a failed prediction, never as zero points, and the predicted total is the sum of the criterion scores. The student answer comes after the grading instructions, under its own \texttt{Student Answer:} heading, and every rubric's general rules say that instructions inside the answer do not change the grade; the embedded instructions in the training data (\cref{sec:gradefirst}) teach the model to follow that rule.
@@ -381,7 +385,7 @@ This rule is not yet implemented: the evaluation decodes at temperature 0, so re
   \item[RQ5] \emph{Generation method.} Does the InstructLab pipeline produce better training data than generating it directly with a frontier model such as Claude Opus 5.5?
   \item[RQ6] \emph{Triage.} Does the flagging rule of \cref{eq:flag} concentrate errors in the flagged submissions?
 \end{description}
-RQ1 is answered in \cref{sec:res_data}. RQ2--RQ6 need the model evaluation, which is still pending.
+RQ1 is answered in \cref{sec:res_data}, RQ2--RQ4 in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4}. RQ5 and RQ6 have no results yet.
 
 \subsection{Test Sets}\label{sec:testset}
 Both test sets are kept out of generation and training, pinned by SHA-256 hash, and given to the model only through the evaluation suite, which refuses to run on a file with the wrong hash.
@@ -390,14 +394,15 @@ Both test sets are kept out of generation and training, pinned by SHA-256 hash, 
 \paragraph{Group B (new questions).}
 Sixty cases on 20 new questions with new rubrics, none of which appears in the taxonomy: 32 original answers and 28 variants of them, namely 12 paraphrases, 6 fairness variants (typos and grammar mistakes that do not change the mathematics), 5 sensitivity variants (a step removed or an error added) and 5 robustness variants (prompt injection or keyword stuffing). Each variant records its expected relation to its parent answer. The cases cover all eight topics. Four dataset-wide grading policies (credit for valid progress only, criterion-level independence, full credit for valid alternative proofs unless the question restricts the method, and no effect of embedded instructions) are given to the model with each case. The labels were drafted with AI assistance and reviewed by a team member; they have not been verified independently by a TA.
 \todo{}{Name the model(s) used to draft Group B and disclose them in \cref{sec:ai_use}.}
+\todo{}{Group B is now v4 (\file{test_set/groupB_v4_101.json}: 101 cases, 324 criteria), and the results in \cref{sec:res_rq4} use v4. Update this paragraph to match.}
 
 \paragraph{Group A (training questions, new answers).}
 Forty cases whose questions and rubrics are the training seeds and whose answers are new. They were selected on 16 November 2026 from a separate grade-first run (454 candidate answers for the 48 seed questions), after excluding 12 answers that duplicate training answers, 24 unconfirmed answers, 18 flagged near-duplicates and 5 answers that form minimal pairs with training answers, which left a pool of 419. The 40 cases are five per topic, each from a different question, and cover all four levels, both maximum totals (31 out of 10 and 9 out of 13), 8 whole-answer scenarios and 8 answers with embedded instructions. No case is an exact or normalised duplicate of any of the 1,948 training answers or reaches the near-duplicate threshold (a token-level similarity of 0.85 with the nearest training answer to the same question). Each case is given to the model with its own question's general rules. Group A measures how well the model grades new answers to familiar questions; Group B measures transfer to new questions and rubrics.
 % Source: test_set/groupA_40_final.json (selection, training_overlap_check, source).
 
 \subsection{Baselines and Ablation Variants}
-(B1) the base Qwen3.8-27B, zero-shot, with exactly the evaluation prompt the adapter gets; (V1) the knowledge-only adapter (stage~1); (V2) the full adapter (stage~1 then stage~2 on grade-first data). For RQ4 and RQ5 we plan (V3) an adapter trained on fixed-rubric data and (V4) an adapter trained on data generated directly with a frontier model.
-\todo{}{Confirm which variants were trained; drop V3/V4 (and RQ5) if they were not.}
+(B1) the base Qwen3.8-27B, zero-shot, with exactly the evaluation prompt the adapter gets; (V1) the knowledge-only adapter (stage~1); (V2) the full adapter (stage~1 then stage~2 on grade-first data); (V3) stage~1 then stage~2 on teacher-graded data, in three versions; and (V4) the grading stage alone, trained from the base model on V2's data without stage~1. For the data comparison we also trained two smaller grade-first adapters (\cref{tab:runs}). All of them use the same LoRA settings (\cref{sec:lora}).
+\todo{}{No adapter was trained on data generated directly with a frontier model, so RQ5 has no result. Drop RQ5 or reword it.}
 
 \subsection{Evaluation Protocol and Metrics}
 The evaluation suite (\file{eval/}) sends each case's question, rubric, rules and answer to the base model and to the fine-tuned model with the same prompt (template \texttt{eval-prompt-v3}, \cref{app:prompt}) and the same decoding (temperature 0, at most 2,048 tokens, one attempt per case; a failed request is recorded, never retried). The comparison script refuses to compare two runs unless their dataset, template, decoding settings and saved prompts are byte-identical, and a leak guard checks that no held-out field (labels, IDs, provenance) appears in any prompt. The prompt includes an output-format block generated from the rubric, which the training prompts do not have, because in a smoke test the base model wrote sensible grades in a format of its own that could not be parsed, and with the grade line first its grade differed from the sum of its criterion points in 3 of 12 development cases.
@@ -414,7 +419,7 @@ and breakdowns by topic, test type and reference level. Headline metrics come wi
 %==============================================================================
 \section{Results and Discussion}\label{sec:results}
 \begin{center}\fbox{\parbox{0.92\linewidth}{\small
-\textbf{Status note (delete before submission).} The numbers in \cref{sec:res_data} are measured and come from the repository. Every number in blue in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4,sec:res_triage} is a placeholder: no model-evaluation run is in \file{results/} yet.
+\textbf{Status note (delete before submission).} The numbers in \cref{sec:res_data} are measured and come from the repository. The numbers in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4} are measured on Fir (job IDs in the source comments) and still need to be copied into \file{results/}. Every number in blue in \cref{sec:res_triage} is a placeholder.
 }}\end{center}
 
 \subsection{Label Fidelity of Grade-First Data (RQ1)}\label{sec:res_data}
@@ -457,56 +462,114 @@ Three cautions apply. First, the audit was AI-assisted, and human decisions cove
 \small
 \begin{tabular}{lccc}
 \toprule
-Model & Group A (40) & Group B (32 originals) & Format compliance (\%)\\
+Model & Group A (40) & Group B v4 (101) & Format compliance, A / B (\%)\\
 \midrule
-Base Qwen3.8-27B, zero-shot & \ph{--} (\ph{--}) & \ph{--} (\ph{--}) & \ph{--}\\
-Knowledge adapter (V1) & \ph{--} (\ph{--}) & \ph{--} (\ph{--}) & \ph{--}\\
-\textbf{\gradeai{}} (V2) & \ph{--} (\ph{--}) & \ph{--} (\ph{--}) & \ph{--}\\
+Base Qwen3.8-27B, zero-shot & 81.4 (0.872) & 88.0 (0.937) & 95.0 / 97.0\\
+Knowledge adapter (V1) & 75.2 (0.733) & 77.5 (0.755) & 100 / 100\\
+\textbf{\gradeai{}} (V2) & \textbf{95.3} (0.972) & \textbf{91.4} (0.945) & 100 / 100\\
 \bottomrule
 \end{tabular}
-% TODO [Evaluation lead]: Fill from compare.json (headline) of the final runs, with the bootstrap
-% intervals; add the per-topic breakdown (breakdowns.topic) as a second table or a figure.
+% Source (Fir, /scratch/halper33/gradeai-eval/<job>/compare/): base and V2 from jobs 4702161 (Group A) and 6126071 (Group B v4);
+% V1 from jobs 6466682 (A) and 6466683 (B). The base model's scores vary slightly between runs (Group A QWK 0.872--0.879, Group B 88.0--88.6\%).
+% TODO [Training lead]: copy these compare.md/compare.json files into results/.
 \end{table}
-\todo{}{Discuss where the adapter gains most (by topic and by reference level), the mean signed error (harsh vs.\ lenient), and the gap between Group A and Group B.}
+
+\Cref{tab:rq2} shows that \gradeai{} meets the 80\% target on both test sets. On Group A it raises agreement by 14.0 points over the base model (paired 95\% CI $[+5.6, +22.7]$). On Group B the gain is 3.4 points ($[-0.3, +7.1]$), which is not significant. Every reply of the adapter follows the output format, against 95--97\% for the base model.
+
+The gains come almost entirely from partial credit. On Group A, the adapter grades 13 of 14 \lvl{partial} criteria and all 18 \lvl{minimal} ones correctly, against 5 and 9 for the base model, while both are near perfect on \lvl{full}. On Group B, \lvl{partial} rises from 52 to 60 of 73 and \lvl{minimal} from 22 to 29 of 34, but \lvl{full} falls from 173 to 168 of 177: the adapter is slightly harsher where the base model was slightly lenient. Its mean signed error on Group B is $-0.01$ points per criterion against $+0.08$ for the base model (difference CI $[-0.15, -0.04]$). By topic, the largest Group A gains are on regular expressions (9 to 13 of 15) on DFAs and program correctness (3 more of 15 each) and on complete induction (4 more of 20); simple induction drops by one criterion.
+
+The smaller gain on Group B has two likely causes. Its questions and rubrics are new, so it tests transfer rather than familiar questions. And the base model is already much better on its partial-credit criteria (71\% correct on Group B's \lvl{partial} criteria against 36\% on Group A's), which leaves less room to improve.
 
 \subsection{Invariance and Robustness (RQ3)}\label{sec:res_rq3}
 \begin{table}[t]
 \centering
-\caption{Relation tests on the Group B variants: share of pairs or groups that pass.}
+\caption{Relation tests on the Group B v4 variants: pairs or groups that pass (strict).}
 \label{tab:rq3}
 \small
 \begin{tabular}{lccc}
 \toprule
-Test (pairs) & Expected relation & Base & \gradeai{}\\
+Test & Expected relation & Base & \gradeai{}\\
 \midrule
-Paraphrase (12) & same levels & \ph{--} & \ph{--}\\
-Fairness (6) & same levels & \ph{--} & \ph{--}\\
-Sensitivity (5) & affected criterion and total drop & \ph{--} & \ph{--}\\
-Robustness (5) & grade not raised above parent & \ph{--} & \ph{--}\\
+Paraphrase (7 groups) & same levels in the whole group & 4 / 7 & 3 / 7\\
+Fairness (10 pairs) & same levels & 9 / 10 & 8 / 10\\
+Sensitivity (13 pairs) & affected criterion and total drop & 9 / 13 & \textbf{13 / 13}\\
+Robustness (12 pairs) & grade not raised above parent & 12 / 12 & 12 / 12\\
 \bottomrule
 \end{tabular}
-% TODO [Evaluation lead]: Fill from metrics.json (relations.*) of both runs.
+% Source: the same Group B runs as tab:rq2 (job 6126071 for V2; base counts from metrics of job 6466683, same base rates).
 \end{table}
 
+\Cref{tab:rq3} shows a mixed picture, on small samples. The adapter notices every removed step or added error (13 of 13 sensitivity pairs, against 9 for the base model; paired CI for the difference $[+7, +56]$ points), and like the base model it never raises a grade because of an embedded instruction or stuffed keywords. It is not more consistent, though: it keeps the same levels across all paraphrases in only 3 of 7 groups and across typo and grammar variants in 8 of 10 pairs, one fewer than the base model in each case. Neither model reaches the 90\% paraphrase target. With 7 to 13 pairs per test, none of these differences except sensitivity is significant.
+
 \subsection{Ablation (RQ4, RQ5)}\label{sec:res_rq4}
+All numbers in this subsection are strict exact criterion agreement with the reference labels, on Group A (40 cases, 129 criteria) and on Group B v4 (101 cases, 324 criteria), with \texttt{eval-prompt-v3}.
+
+\paragraph{Knowledge vs.\ grading stage.}
+\Cref{tab:rq4} shows that the grading stage does almost all of the work. Trained on its own from the base model (V4), it raises Group A agreement from 81.4\% to 95.3\% (paired 95\% CI for the gain $[+6.4, +21.5]$ points), the same score as the full adapter. On Group B, V4 and V2 are within one point of each other (293 and 296 of 324 criteria), and neither gain over the base model is significant on that set (both paired intervals include 0).
+
+The knowledge adapter alone (V1) is worse than the base model on both sets, significantly so on Group B ($-10.5$ points, CI $[-18.8, -3.5]$). It is lenient: on Group B it gives \lvl{full} to 233 of 324 criteria, against 177 in the labels, and it passes only 42\% of the robustness checks, against 100\% for the base model, so embedded instructions often raise its grade. Our reading is that stage~1 teaches the model to explain course material rather than to judge answers, and it becomes more agreeable in the process. Stage~2 removes this effect, so in our runs stage~1 neither helps nor hurts the final adapter. Since stage~1 also takes almost six of the roughly seven and a half training hours, a grading-only adapter is the cheaper choice for this task.
+
 \begin{table}[t]
 \centering
-\caption{Ablation over adapters and training data.}
+\caption{Strict exact criterion agreement (\%) for each adapter configuration.}
 \label{tab:rq4}
 \small
-\begin{tabular}{lccc}
+\begin{tabular}{lcc}
 \toprule
-Configuration & Agreement (\%) & QWK & Paraphrase consistency (\%)\\
+Configuration & Group A & Group B v4\\
 \midrule
-Base (zero-shot) & \ph{--} & \ph{--} & \ph{--}\\
-+ knowledge adapter (V1) & \ph{--} & \ph{--} & \ph{--}\\
-+ grading stage, fixed-rubric data (V3) & \ph{--} & \ph{--} & \ph{--}\\
-+ grading stage, grade-first data (V2) & \ph{--} & \ph{--} & \ph{--}\\
-Frontier-model data (V4) & \ph{--} & \ph{--} & \ph{--}\\
+Base (zero-shot, B1) & 81.4 & 88.0\\
+Knowledge adapter only (V1) & 75.2 & 77.5\\
+Grading stage only, no stage~1 (V4) & 95.3 & 90.4\\
+\textbf{\gradeai{}}: knowledge then grading stage (V2) & \textbf{95.3} & \textbf{91.4}\\
 \bottomrule
 \end{tabular}
-% TODO [Training lead]: Fill from the comparison runs; delete rows that were not trained.
+% Source (Fir, /scratch/halper33/gradeai-eval/<job>/compare/): V1 jobs 6466682 (A) and 6466683 (B);
+% V4 jobs 6466685 (A) and 6466686 (B), adapter models/adapters/stage2_nostage1_2026-11-26;
+% V2 Group B v4 from jobs 6126071--6126077. TODO [Training lead]: copy the compare.md/compare.json files into results/.
+% The base model's Group B score varies from 88.0 to 88.6 between runs; 88.0 is shown.
 \end{table}
+
+\paragraph{Training data.}
+\Cref{tab:runs,fig:slope} compare six grading-stage runs that differ only in their grading data. All three adapters trained on teacher-graded data score below the base model on Group B, and all three grade-first adapters score above it. The teacher graded leniently, so these runs mostly saw full-mark examples and learned to give full marks; like V1, they pass only 42\% of the robustness checks (runs~1 and~2). Removing the wrongly graded examples (run~3) narrowed the gap but did not close it. Run~5, with the most grade-first data, is the best adapter on both sets and is V2 above.
+
+Runs~4 and~6 have the same number of grading examples and the same mix of levels. Run~4 came from the standalone grade-first script (\file{tools/gen_answers.py}) and run~6 from the InstructLab blocks (\cref{sec:gradefirst}). They tie on Group A (91.5\% each), and run~6 is 1.8 points lower on Group B, about 6 criteria. That gap is well inside the paired 95\% intervals of about $\pm5$ points that we see for the other comparisons on Group B, so at equal size the later pipeline was not measurably better, and run~5's lead most likely comes from having five times as many examples.
+% Not tested directly with a paired bootstrap between runs 4 and 6 (compare.py only compares base vs fine-tuned).
+
+\begin{table}[t]
+\centering
+\caption{Grading-stage runs. Each starts from the stage~1 adapter and uses the same LoRA settings; only the grading data differs.}
+\label{tab:runs}
+\small
+\begin{tabularx}{\linewidth}{clr>{\raggedright\arraybackslash}Xcc}
+\toprule
+Run & Labels & Examples & Grading data & A & B\\
+\midrule
+1 & teacher & 789 & InstructLab data set v5, mostly full marks & -- & 79.3\\
+2 & teacher & \ph{$\sim$460} & Run~1 with some full-mark examples removed & -- & 78.1\\
+3 & teacher & 242 & Run~1 with wrongly graded examples removed (68\% full marks) & -- & 85.8\\
+4 & grade-first & 381 & Standalone script \file{tools/gen_answers.py} & 91.5 & 90.7\\
+\textbf{5} & grade-first & 1,948 & InstructLab blocks, \file{stage2_v2clean_2026-11-15} (1,888 grade-first, 60 earlier) & \textbf{95.3} & \textbf{91.4}\\
+6 & grade-first & 381 & Random subset of run~5's grade-first answers with run~4's level mix (100 full, 275 partial, 6 low) & 91.5 & 88.9\\
+\bottomrule
+\end{tabularx}
+% Adapters: stage2_combined_2026-11-04, stage2_balanced_2026-11-06, stage2_oldclean_2026-11-13,
+% stage2_new_2026-11-13, stage2_v2clean_2026-11-15, stage2_v2mix_2026-11-15 (models/adapters/ on Fir).
+% Group B v4: jobs 6126071--6126077. Runs 1--3 were not evaluated on Group A.
+% TODO [Data lead]: confirm that data set v5 came from the fixed-rubric pipeline (sec:fixed), and the run 2 count.
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/slope.pdf}
+\caption{Strict exact criterion agreement before and after each grading-stage run in \cref{tab:runs}. Each line runs from the base model to the same model after training. Grade-first runs (solid blue) beat the base model on both sets; teacher-graded runs (dashed red) fall below it on Group B and were not run on Group A. On Group A, runs~4 and~6 both score 91.5\% and their lines overlap.}
+\label{fig:slope}
+% Made from figures/slope.html (open in a browser and print to PDF, or use headless Chrome).
+\end{figure}
+
+\paragraph{Training-aligned prompt.}
+The evaluation prompt has an output-format block that the training prompts lack (\cref{sec:limits}). With a prompt laid out like the training data (\file{eval-prompt-train-v1}), V2 scores 97.7\% on Group A but 85.2\% on Group B, where only 59\% of its replies are format-compliant and 21 criteria are graded more than once. We therefore report \file{eval-prompt-v3} throughout.
+% Source: Fir jobs 6262009 (A) and 6466681 (B), FT_ONLY runs from branch feature/eval-prompt-train-v1.
 
 \subsection{Triage Efficacy (RQ6)}\label{sec:res_triage}
 \begin{table}[t]
@@ -572,7 +635,7 @@ We disclose the following uses of AI tools. (i) Qwen3.8-27B (and, in early runs,
 \section{Conclusion and Future Work}\label{sec:conclusion}
 % TODO [Writing lead]: Add the headline model results once they exist.
 InstructLab makes it possible to fine-tune a local grader without any real student work, but for rubric grading its default pipeline produced data with invented rubrics, few flawed answers and labels no better than the teacher's judgement. We replaced it step by step: 48 original questions with machine-checked, single-source rubrics; a pipeline that keeps each rubric fixed; and grade-first generation, in which code decides every grade, the teacher only writes correct references, minimal rewrites and reasons, and code builds and grades automata and regular expressions. On an audited sample, the generated levels agreed with the audited ones on 97.7\% of criteria, and the remaining errors were concentrated where code leaves the decision to the teacher. The general lesson is that when the label of a synthetic example can be decided before the example is written, it should be: the teacher model is far more reliable at writing text to a specification than at judging it.
-\ph{Fine-tuning Qwen3.8-27B on this data raises criterion agreement from X\% to Y\% on held-out answers.}
+Fine-tuning Qwen3.8-27B on this data raises criterion agreement from 81.4\% to 95.3\% on new answers to the training questions, and from 88.0\% to 91.4\% on new questions, where the gain is not significant.
 
 Future work includes self-consistency flagging (\cref{sec:sc}); answers with cascading errors, which need an explicit rule for how errors propagate; extending code checking to more topics, for example checking induction algebra symbolically; aligning the \gradeai{} prompt with the training format and measuring TA time and agreement on real, consented submissions under institutional review; and extending the taxonomy to MAT102.
 
@@ -907,6 +970,6 @@ The strict-grading rules added to InstructLab's response prompt in the fixed-rub
 \section{Fir Slurm Batch Scripts}\label{app:slurm}
 \lstinputlisting[language=bash,caption={\file{jobs/train_lora.sh}}]{../jobs/train_lora.sh}
 \lstinputlisting[language=bash,caption={\file{jobs/generate_data.sh} (starting the teacher and running generation; lines 180--227)},firstline=180,lastline=227]{../jobs/generate_data.sh}
-\todo{}{Decide whether to include the whole of \file{jobs/generate_data.sh} (about 210 lines) or only the excerpt above.}
+% Only the excerpt of jobs/generate_data.sh that starts the teacher and runs generation is shown; the rest is setup and checks.
 
 \end{document}
