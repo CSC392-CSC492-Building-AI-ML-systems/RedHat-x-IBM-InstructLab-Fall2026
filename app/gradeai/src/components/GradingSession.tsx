@@ -83,7 +83,7 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
     if (!fileList || !fileList.length) return
     setReading(true)
     try {
-      const prepared = await prepareFiles(Array.from(fileList), 0)
+      const prepared = await prepareFiles(Array.from(fileList))
       const existing = new Set(staged.map(i => i.name))
       const next: Staged[] = prepared.filter(p => !existing.has(p.name)).map(p => {
         const r = matchRoster(settings.roster, { fileName: p.name })
@@ -91,7 +91,8 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
       })
       if (next.length < prepared.length) notify(`${prepared.length - next.length} duplicate file(s) skipped.`, 'warn')
       const scans = next.filter(f => (f.kind === 'scan' || f.kind === 'image') && !f.error).length
-      if (scans && !ocr.tesseract) notify(`${scans} scanned file(s) need OCR, which isn't installed on this computer. They will fail until you run: brew install tesseract poppler`, 'warn')
+      const hasOcr = ocr.backend === 'gemini' || ocr.tesseract
+      if (scans && !hasOcr) notify(`${scans} scanned file(s) need OCR, which isn't set up on this computer. They will fail until you set GEMINI_API_KEY in .env or run: brew install tesseract poppler`, 'warn')
       setStaged(list => [...list, ...next])
     } finally {
       setReading(false)

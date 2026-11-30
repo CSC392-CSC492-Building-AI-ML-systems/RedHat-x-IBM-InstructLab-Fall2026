@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-/* Reads scanned PDFs and photos on this server with Tesseract, so student work never leaves your infrastructure. */
+/* Tesseract reads scanned PDFs and photos on this computer, so the files stay local. With GEMINI_API_KEY set, ocrFileAuto sends them to Google's Gemini API instead. */
 
 function has(cmd: string, arg = '--version') {
   try { return spawnSync(cmd, [arg], { stdio: 'ignore', timeout: 5000 }).status === 0 } catch { return false }
@@ -35,3 +35,31 @@ export async function ocrFile(file: string, kind: 'scan' | 'image', maxPages = 1
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
+
+import { geminiOcrFile, type GeminiCallOptions } from './gemini-ocr'
+import { config } from './config'
+
+/**
+ * Primary OCR entry point.
+ * Uses Gemini when GEMINI_API_KEY is set, otherwise Tesseract. There is deliberately no
+ * Gemini -> Tesseract fallback: Tesseract garbles handwriting, and a failed OCR with a clear
+ * error is better than silently grading unreadable text.
+ */
+export async function ocrFileAuto(
+  file: string,
+  kind: 'scan' | 'image',
+  maxPages = 12,
+  opts: GeminiCallOptions = {},
+): Promise<string> {
+  if (config.geminiApiKey) {
+    console.log(`[OCR] Using Gemini (${config.geminiOcrModel}) for ${path.basename(file)}`)
+    return geminiOcrFile(file, kind, maxPages, opts)
+  }
+  console.log(`[OCR] Using Tesseract for ${path.basename(file)}`)
+  return ocrFile(file, kind, maxPages)
+}
+
+/** Which OCR backend is currently active (reported to the UI via /api/me). */
+export const ocrBackend: 'gemini' | 'tesseract' | 'none' =
+  config.geminiApiKey ? 'gemini' : ocrTools.tesseract ? 'tesseract' : 'none'
+

@@ -55,7 +55,7 @@ The model job asks for one H100, 8 CPUs and 128 GB of memory on `def-engine14`. 
 
 ## 2. Set up your computer (once)
 
-You need Node 22.13 or newer and Python 3 (macOS already has it). For scanned or photographed submissions, also install OCR: `brew install tesseract poppler`.
+You need Node 22.13 or newer and Python 3 (macOS already has it). For scanned or photographed submissions, also install OCR: `brew install tesseract poppler`. Tesseract struggles with handwriting and math, so for handwritten work you can set `GEMINI_API_KEY` in `.env` instead (see [Handwritten OCR with Gemini](#handwritten-ocr-with-gemini-optional)).
 
 ```bash
 cd app/gradeai
@@ -90,6 +90,23 @@ Other commands: `npm run model:status` (waiting, loading or ready), `npm run mod
 **If your laptop sleeps or the Wi-Fi changes**, the worker puts unfinished files back in the queue and pauses. `model:connect` notices, signs in to Fir again and resumes. When the job reaches its time limit, the worker stops taking new files 10 minutes early. Start another job with `npm run model:connect`.
 
 Your Fir sign-in is reused for 12 hours, so the `model:` commands don't ask for MFA every time.
+
+## Handwritten OCR with Gemini (optional)
+
+Without a key, GradeAI reads scanned PDFs and photos on this computer with Tesseract. Tesseract handles typed text well but garbles handwritten proofs and math. To use Google's Gemini API instead, get a key from Google AI Studio and add it to `.env`, then restart GradeAI:
+
+```bash
+GEMINI_API_KEY=your-key
+```
+
+**Settings → AI Grading Model** shows which OCR engine is in use.
+
+- Gemini transcribes the work with math written in LaTeX. It keeps the student's mistakes and marks unreadable text `[illegible]`.
+- PDFs up to 20 MB are sent whole. Larger PDFs, and PDFs Gemini can't finish, are sent one page at a time (the first 12 pages; needs `poppler`).
+- Rate limits, server errors and timeouts are retried up to `GEMINI_OCR_MAX_RETRIES` times. If OCR still fails, the submission shows the error and isn't graded. GradeAI doesn't fall back to Tesseract, so text that may be unreliable never gets graded. **Regrade** runs OCR again.
+- In the review window, **Compare with document** shows the original next to the transcription, so you can check the transcription before you trust the grade.
+
+**Data handling.** With `GEMINI_API_KEY` set, every scanned or photographed submission is **sent to Google's servers**, including any student names or ID numbers on the page. Typed PDFs and text files are not sent. Tesseract keeps everything on this computer. Check that your course and institution allow this before you use Gemini on real student work. Google's data-use terms depend on your API plan. To stop sending files, remove the key and restart GradeAI.
 
 ## How GradeAI talks to the model
 
@@ -164,10 +181,11 @@ GRADEAI_URL=http://127.0.0.1:8080 GRADEAI_WORKER_TOKEN=$WORKER_TOKEN \
 | "Its rubric isn't in the format the model was trained on" | Open the rubric under **Rubrics**; the editor lists what's missing (usually the question, or a level description) |
 | Reading a PDF/Word rubric fails with "structured output refused" | Older vLLM: set `JSON_MODE=guided_json` in `.env`. Or upload the rubric as `.yaml` |
 | Scans fail | `brew install tesseract poppler`, then restart GradeAI |
+| Scans fail with a Gemini error | The error is on the submission. An invalid key: fix `GEMINI_API_KEY` and restart. Rate limit or timeout: wait, then **Regrade**. Blocked by safety filters: grade it by hand |
 | Someone forgot their password | **Settings → Team → Reset password** gives a new sign-in link |
 
 ## Configuration reference
 
-This computer (`.env`): `FIR_USER`, `WORKER_TOKEN`, `FIR_HOST` (fir.alliancecan.ca), `PORT` (8080), `MODEL_HOURS` (4), `MODEL_TUNNEL_PORT` (18000), `WORKER_CONCURRENCY` (8), `JSON_MODE` (json_schema, for reading rubric documents only), `ENABLE_THINKING` (false), `DATA_DIR` (./data), `MAX_UPLOAD_MB` (25), `SESSION_DAYS` (14), `WORKER_TIMEOUT_SEC` (90), `TASK_LEASE_SEC` (600), `TASK_MAX_ATTEMPTS` (3).
+This computer (`.env`): `FIR_USER`, `WORKER_TOKEN`, `FIR_HOST` (fir.alliancecan.ca), `PORT` (8080), `MODEL_HOURS` (4), `MODEL_TUNNEL_PORT` (18000), `WORKER_CONCURRENCY` (8), `JSON_MODE` (json_schema, for reading rubric documents only), `ENABLE_THINKING` (false), `DATA_DIR` (./data), `MAX_UPLOAD_MB` (25), `SESSION_DAYS` (14), `WORKER_TIMEOUT_SEC` (90), `TASK_LEASE_SEC` (600), `TASK_MAX_ATTEMPTS` (3), `GEMINI_API_KEY` (unset: Tesseract), `GEMINI_OCR_MODEL` (gemini-flash-latest), `GEMINI_OCR_TIMEOUT_MS` (60000), `GEMINI_OCR_MAX_RETRIES` (3).
 
 Fir (`~/gradeai/gradeai.env`): `MODEL_PATH`, `LORA_PATH`, `VLLM_VENV`, `MODULES`, `MODEL_NAME`, `MAX_MODEL_LEN`, `GPU_MEMORY_UTILIZATION`, `MAX_NUM_SEQS` (64), `VLLM_EXTRA_ARGS`.
