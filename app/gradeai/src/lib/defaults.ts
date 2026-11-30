@@ -1,6 +1,9 @@
 import type { CourseSettings, Rubric } from './types'
 import { TRAINED_SYSTEM_PROMPT } from './trained'
 
+/** The review reason of a grade with nothing to check, waiting only because auto-approve is off. */
+export const AWAITING_SIGNOFF = 'Awaiting TA sign-off'
+
 export const DEFAULT_SETTINGS: CourseSettings = {
   code: 'CSC236H5 2026',
   name: 'Introduction to the Theory of Computation',
@@ -18,6 +21,12 @@ export const DEFAULT_SETTINGS: CourseSettings = {
   roster: [],
   systemPrompt: TRAINED_SYSTEM_PROMPT,
   maxInputChars: 16000,
+  // Provisional: the setup of the Group B temperature experiment, which used eval-prompt-v3.
+  // Revisit once it is re-run on GradeAI's prompt (docs/rerun-flagging-on-app-prompt.md).
+  checkRuns: 5,
+  checkTemperature: 0.3,
+  checkSeedBase: 301,
+  flagRule: 'strict',
   updatedAt: 0,
 }
 

@@ -4,8 +4,9 @@ import { docGet, docList, docPatch, docSet, docDelete } from './docs'
 import { broadcast } from './events'
 import { newId } from './auth'
 import { buildRubricImportPrompt, coerceRubric, matchRoster, parseJsonLoose, RUBRIC_SCHEMA, similarityPairs } from '../src/lib/grading'
-import { buildTrainedUserMessage, parseTrainedReply, toCriterionResults, trainedFormatProblems, TRAINED_SYSTEM_PROMPT } from '../src/lib/trained'
-import { DEFAULT_SETTINGS } from '../src/lib/defaults'
+import { buildTrainedUserMessage, criterionId, parseTrainedReply, toCriterionResults, trainedFormatProblems, TRAINED_SYSTEM_PROMPT } from '../src/lib/trained'
+import { agreementPercent, checkConsistency, consistencyFlags, type FlagRule } from '../src/lib/consistency'
+import { AWAITING_SIGNOFF, DEFAULT_SETTINGS } from '../src/lib/defaults'
 import type { CourseSettings, Rubric, Submission } from '../src/lib/types'
 
 /* The queue lives in SQLite. The worker (scripts/gradeai_worker.py, started by npm run
@@ -18,6 +19,20 @@ import type { CourseSettings, Rubric, Submission } from '../src/lib/types'
 
 export function settings(): CourseSettings {
   return { ...DEFAULT_SETTINGS, ...(docGet('settings/course') ?? {}) } as CourseSettings
+}
+
+/** The default system message before GradeAI switched to the training format. Settings saved back
+ *  then still hold it, and the model would be told to "reply with JSON only". */
+export const OLD_DEFAULT_SYSTEM_PROMPT = 'You are GradeAI, a careful teaching assistant for CSC236 (Introduction to the Theory of Computation) at the University of Toronto. You grade student work strictly against the rubric you are given and reply with JSON only.'
+
+/** Run once at startup: replace the old default system message with the training one. A message
+ *  someone wrote themselves is kept (Settings warns that it differs from training). */
+export function migrateSettings() {
+  const saved = docGet('settings/course') as Partial<CourseSettings> | null
+  if (saved && saved.systemPrompt?.trim() === OLD_DEFAULT_SYSTEM_PROMPT) {
+    docPatch('settings/course', { systemPrompt: TRAINED_SYSTEM_PROMPT, updatedAt: Date.now() })
+    console.log('Settings: replaced the old JSON-only system message with the one the model was trained on.')
+  }
 }
 
 /* ---------- worker status ---------- */
@@ -86,6 +101,22 @@ export function logActivity(type: string, title: string, body: string, by: strin
   for (const a of all.slice(80)) docDelete(`activity/${a.id}`)
 }
 
+/* ---------- consistency check settings ---------- */
+
+/** What the worker needs to run the check runs of one file. runs = 0 means no check. */
+export interface CheckSpec { runs: number; temperature: number; seedBase: number; rule: FlagRule }
+
+export function checkSpec(s: CourseSettings, enabled = true): CheckSpec {
+  const runs = enabled ? Math.max(0, Math.min(10, Math.round(Number(s.checkRuns ?? DEFAULT_SETTINGS.checkRuns)) || 0)) : 0
+  const t = Number(s.checkTemperature)
+  return {
+    runs,
+    temperature: Number.isFinite(t) ? Math.max(0.05, Math.min(1.5, t)) : DEFAULT_SETTINGS.checkTemperature,
+    seedBase: Number.isInteger(Number(s.checkSeedBase)) ? Number(s.checkSeedBase) : DEFAULT_SETTINGS.checkSeedBase,
+    rule: s.flagRule === 'lenient' ? 'lenient' : 'strict',
+  }
+}
+
 /* ---------- enqueue ---------- */
 
 export function enqueueGrade(subId: string) {
@@ -100,7 +131,8 @@ export function enqueueGrade(subId: string) {
   tx(() => {
     db.prepare(`DELETE FROM tasks WHERE kind = 'grade' AND ref = ? AND status = 'queued'`).run(subId)
     db.prepare(`INSERT INTO tasks (id, kind, ref, payload, status, attempts, created_at, updated_at) VALUES (?, 'grade', ?, ?, 'queued', 0, ?, ?)`)
-      .run(newId('t'), subId, JSON.stringify({ rubric: { ...rubric, id: sub.rubricId } }), now, now)
+      // The check settings are fixed when the file is queued, so a settings change mid-batch can't mix them.
+      .run(newId('t'), subId, JSON.stringify({ rubric: { ...rubric, id: sub.rubricId }, check: checkSpec(settings(), sub.options?.flagLow ?? true) }), now, now)
   })
   docPatch(`submissions/${subId}`, { status: 'pending', queueState: 'waiting', error: '', updatedAt: now })
   pushModelStatus()
@@ -139,6 +171,8 @@ export interface ClaimedTask {
   json_schema: unknown
   max_tokens: number
   temperature: number
+  /** Consistency check runs to send alongside the main (temperature 0) request. Absent: none. */
+  check?: { runs: number; temperature: number; seedBase: number }
 }
 
 /** Max tokens for a grading reply, as in the evaluation suite (eval-prompt-v3). */
@@ -181,8 +215,11 @@ export function claim(max: number): ClaimedTask[] {
     }
     const content = String((docGet(`submissionContent/${t.ref}`) ?? {}).text ?? '')
     docPatch(`submissions/${t.ref}`, { queueState: 'grading', updatedAt: Date.now() })
+    // Tasks queued before the consistency check existed use the current settings.
+    const check: CheckSpec = payload.check ?? checkSpec(s, sub.options?.flagLow ?? true)
     out.push({
       id: t.id, kind: 'grade', temperature: 0, max_tokens: GRADE_MAX_TOKENS, json_schema: null,
+      ...(check.runs > 0 ? { check: { runs: check.runs, temperature: check.temperature, seedBase: check.seedBase } } : {}),
       messages: [
         { role: 'system', content: s.systemPrompt || TRAINED_SYSTEM_PROMPT },
         { role: 'user', content: buildTrainedUserMessage(rubric, content.slice(0, s.maxInputChars)) },
@@ -195,7 +232,11 @@ export function claim(max: number): ClaimedTask[] {
 
 /* ---------- results ---------- */
 
-export function complete(taskId: string, ok: boolean, text: string, error: string, model: string | null) {
+/**
+ * A reply from the worker. `checks` holds the consistency check replies (null from a worker that
+ * predates the check); `finishReason` is vLLM's, e.g. "length" when the reply hit max_tokens.
+ */
+export function complete(taskId: string, ok: boolean, text: string, error: string, model: string | null, checks: string[] | null = null, finishReason: string | null = null) {
   const t = db.prepare('SELECT id, kind, ref, payload, attempts, status FROM tasks WHERE id = ?').get(taskId) as
     { id: string; kind: string; ref: string | null; payload: string; attempts: number; status: string } | undefined
   if (!t) return { ok: false, reason: 'unknown_task' }
@@ -247,13 +288,31 @@ export function complete(taskId: string, ok: boolean, text: string, error: strin
   const score = Math.round(criteria.reduce((a, c) => a + c.earned, 0) * 100) / 100
   const formatIssues = parsed.issues
   const concerns: string[] = []
+  if (finishReason === 'length') concerns.push('the reply hit the token limit and may be cut off')
   if (content.length > s.maxInputChars) concerns.push(`the submission was cut to ${s.maxInputChars.toLocaleString()} characters to fit the model; check the rest by hand`)
   if (sub.fileKind === 'scan' || sub.fileKind === 'image') concerns.push('the text was read from a scan by OCR; check it against the original')
+
+  // Consistency check: compare the check runs (never the reported grade) criterion by criterion.
+  const check: CheckSpec = payload.check ?? { ...checkSpec(s, sub.options?.flagLow ?? true), runs: checks?.length ?? 0 }
+  const ids = rubric.criteria.map((c, i) => criterionId(c, i))
+  const consistency = check.runs > 0
+    ? checkConsistency((checks ?? []).slice(0, check.runs).map(c => parseTrainedReply(c, rubric)), ids, {
+      requested: check.runs, rule: check.rule, temperature: check.temperature,
+      seeds: Array.from({ length: check.runs }, (_, i) => check.seedBase + i),
+    })
+    : null
+  const names = Object.fromEntries(rubric.criteria.map((c, i) => [ids[i], c.name]))
+  const disagreement = consistency ? consistencyFlags(consistency, names) : []
+
+  const reasons = [
+    ...(formatIssues.length ? [`Model output needs checking: ${formatIssues.join('; ')}`] : []),
+    ...disagreement,
+    ...concerns,
+  ]
   let status: Submission['status'] = 'graded'
   let flag = ''
-  if (formatIssues.length) { status = 'review'; flag = `Model output needs checking: ${formatIssues.join('; ')}` }
-  else if (concerns.length) { status = 'review'; flag = concerns.join('; ') }
-  else if (!s.autoApprove) { status = 'review'; flag = 'Awaiting TA sign-off' }
+  if (reasons.length) { status = 'review'; flag = reasons.join('; ') }
+  else if (!s.autoApprove) { status = 'review'; flag = AWAITING_SIGNOFF }
 
   const next: Submission = {
     ...sub,
@@ -266,7 +325,8 @@ export function complete(taskId: string, ok: boolean, text: string, error: strin
     aiScore: score,
     criteria,
     summary: '',
-    confidence: null,
+    confidence: consistency ? agreementPercent(consistency, ids.length) : null,
+    consistency,
     status,
     flagReason: flag,
     similarity: null,

@@ -83,7 +83,7 @@ function canRead(u: User, path: string) {
 }
 
 /** Fields only the server sets on a submission; a browser write keeps the stored values. */
-const SERVER_FIELDS = ['storedFile', 'batchId', 'options', 'model', 'queueState', 'uploadedBy', 'submittedAt', 'aiScore', 'fileKind', 'fileSize', 'file', 'confidence', 'gradedAt', 'modelReply', 'formatIssues']
+const SERVER_FIELDS = ['storedFile', 'batchId', 'options', 'model', 'queueState', 'uploadedBy', 'submittedAt', 'aiScore', 'fileKind', 'fileSize', 'file', 'confidence', 'consistency', 'gradedAt', 'modelReply', 'formatIssues']
 
 export function docsRouter() {
   const r = Router()

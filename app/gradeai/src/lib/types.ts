@@ -1,3 +1,5 @@
+import type { Consistency, FlagRule } from './consistency'
+
 export type Role = 'professor' | 'ta' | 'admin'
 export type View = 'dashboard' | 'grade' | 'rubrics' | 'submissions' | 'crowdmark' | 'settings'
 
@@ -60,7 +62,10 @@ export interface Submission {
   aiScore: number | null
   status: SubmissionStatus
   gradedBy: string
+  /** Share of criteria on which the consistency check runs agreed, 0–100. Null when not checked. */
   confidence: number | null
+  /** The consistency check runs and which criteria they disagreed on. Absent when the check was off. */
+  consistency?: Consistency | null
   criteria: CriterionResult[]
   summary: string
   flagReason: string
@@ -111,6 +116,14 @@ export interface CourseSettings {
   systemPrompt: string
   /** Submission text is cut to this many characters to fit the model's context window. */
   maxInputChars: number
+  /** Consistency check: extra runs per file that decide whether a grade is flagged. 0 turns it off. */
+  checkRuns: number
+  /** Sampling temperature of the check runs. The reported grade is always the temperature-0 run. */
+  checkTemperature: number
+  /** Check run i uses seed checkSeedBase + i, so a regrade samples the same way. */
+  checkSeedBase: number
+  /** strict: any differing run flags a criterion; lenient: only when the most common level has at most 3 of 5 runs. */
+  flagRule: FlagRule
   updatedAt: number
 }
 

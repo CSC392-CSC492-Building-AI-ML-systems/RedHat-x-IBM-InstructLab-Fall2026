@@ -10,9 +10,15 @@ with made-up levels: every criterion full except the last one, which is partial.
 
 An answer containing the word MALFORMED gets a reply with a criterion missing, to show how
 GradeAI flags replies that don't check out. Set MOCK_LOG=path to record every request.
+
+Consistency check runs (temperature > 0, with a seed) give the same levels as the main reply, so a
+normal answer passes. An answer containing UNSURE makes the check runs pick a level at random for its
+first criterion, drawn from the seed and the answer, so it is flagged the same way every time.
 """
+import hashlib
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -28,7 +34,7 @@ def fmt(x):
     return f'{float(x):g}'
 
 
-def grade(user):
+def grade(user, temperature=0, seed=None):
     rubric = user.split('\nStudent Answer:\n', 1)[0]
     answer = user.split('\nStudent Answer:\n', 1)[-1]
     crits = []
@@ -41,6 +47,9 @@ def grade(user):
         if m and crits:
             crits[-1]['levels'][m.group(1)] = m.group(2)
     picks = [('full' if i < len(crits) - 1 else 'partial') for i in range(len(crits))]
+    if temperature and 'UNSURE' in answer and crits:
+        rng = random.Random(f"{seed}|{hashlib.sha256(answer.encode()).hexdigest()}")
+        picks[0] = rng.choice(['full', 'partial', 'minimal'])
     pts = [c['levels'].get(p, '0') for c, p in zip(crits, picks)]
     total = sum(float(p) for p in pts)
     lines = [f"- {c['id']} {c['name']}: {p} ({fmt(x)}/{fmt(c['max'])}). Mock reason for {c['id']}." for c, p, x in zip(crits, picks, pts)]
@@ -82,7 +91,7 @@ class H(BaseHTTPRequestHandler):
         if LOG:
             with open(LOG, 'a') as f:
                 f.write(json.dumps({'model': body.get('model'), 'has_schema': 'response_format' in body or 'guided_json' in body,
-                                    'max_tokens': body.get('max_tokens'), 'temperature': body.get('temperature'),
+                                    'max_tokens': body.get('max_tokens'), 'temperature': body.get('temperature'), 'seed': body.get('seed'),
                                     'chat_template_kwargs': body.get('chat_template_kwargs'), 'messages': msgs}) + '\n')
         time.sleep(0.3)
         if 'Convert this grading rubric' in user:
@@ -97,7 +106,7 @@ class H(BaseHTTPRequestHandler):
                 'criteria': [{'name': 'Grammar', 'points': 4, 'levels': lv(4, 2, 1)}, {'name': 'Proof', 'points': 6, 'levels': lv(6, 3, 1)}],
             }) + '\n```'
         else:
-            content = grade(user)
+            content = grade(user, float(body.get('temperature') or 0), body.get('seed'))
         self._send(200, {'choices': [{'message': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}]})
 
 
