@@ -127,7 +127,20 @@ npm run test:trained -- /path/to/RedHat-x-IBM-InstructLab-Fall2026
 
 It compares the rendering with `eval/prompt.py`, the reply reader with `eval/parse.py` and the YAML reader with PyYAML (if installed) for every rubric in `data/rubrics/`.
 
-**Review:** a grade goes to review when the reply doesn't check out, when the file was cut to fit (**Max submission length**, 16,000 characters by default) or read by OCR. With **Approve the other grades automatically** off (the default), every grade waits for a TA. The model gives no confidence score; that comes with the planned self-consistency rule.
+**Review:** a grade goes to review in any of these cases:
+- the reply doesn't check out;
+- its check runs disagree (below);
+- the file was cut to fit (**Max submission length**, 16,000 characters by default);
+- the file was read by OCR.
+
+With **Approve the other grades automatically** off (the default), every grade waits for a TA. **Approve N whose check runs agreed** in Submissions signs off the grades with nothing to check.
+
+**Consistency check** (`src/lib/consistency.ts`, **Settings → Consistency Check**):
+- **How it works:** the grade you see is the temperature-0 reply. Next to it, the worker sends 5 check runs of the same prompt at temperature 0.3, with seeds 301–305. A criterion is flagged when the check runs don't all give it the same `(level, points)`, which is the strict rule. The lenient rule flags it only when the most common level has 3 or fewer of the runs.
+- **Failed runs:** a check run that can't be read is left out. If fewer than 2 runs can be read, the file is flagged "Consistency not checked".
+- **Where it comes from:** the team's Group B temperature experiment.
+- **The defaults are provisional:** that experiment used `eval/prompt.py` (eval-prompt-v3), whose output-format block GradeAI doesn't send. To measure it on GradeAI's own prompts, see [docs/rerun-flagging-on-app-prompt.md](docs/rerun-flagging-on-app-prompt.md) (`npm run export:prompts`).
+- **Cost:** each file costs 6 requests instead of 1. Set check runs to 0 to turn the check off.
 
 ## Accounts and roles
 
@@ -159,6 +172,8 @@ set -a; source .env; set +a                         # terminal 3:
 GRADEAI_URL=http://127.0.0.1:8080 GRADEAI_WORKER_TOKEN=$WORKER_TOKEN \
   VLLM_URL=http://127.0.0.1:8001/v1 VLLM_API_KEY=local-key MODEL_NAME=mock python3 scripts/gradeai_worker.py
 ```
+
+The mock answers in the trained format. An answer containing `MALFORMED` gets a reply with a criterion missing. An answer containing `UNSURE` makes the check runs disagree on its first criterion.
 
 `npm run dev` serves the frontend with hot reload, proxying `/api` to `localhost:8080` (run `npm run dev:server` alongside it).
 
