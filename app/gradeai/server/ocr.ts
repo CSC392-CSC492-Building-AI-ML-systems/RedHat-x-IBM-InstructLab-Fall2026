@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-/* Reads scanned PDFs and photos on this server with Tesseract, so student work never leaves your infrastructure. */
+/* Tesseract reads scanned PDFs and photos on this computer, so the files stay local. With GEMINI_API_KEY set, ocrFileAuto sends them to Google's Gemini API instead. */
 
 function has(cmd: string, arg = '--version') {
   try { return spawnSync(cmd, [arg], { stdio: 'ignore', timeout: 5000 }).status === 0 } catch { return false }
@@ -18,9 +18,9 @@ function run(cmd: string, args: string[], timeout = 120_000): Promise<string> {
 }
 
 export async function ocrFile(file: string, kind: 'scan' | 'image', maxPages = 12): Promise<string> {
-  if (!ocrTools.tesseract) throw new Error('Tesseract is not installed on the server, so scanned work cannot be read. Install tesseract-ocr (and poppler-utils for PDFs).')
+  if (!ocrTools.tesseract) throw new Error('Tesseract is not installed on this computer, so scanned work cannot be read. On a Mac: brew install tesseract poppler')
   if (kind === 'image') return (await run('tesseract', [file, 'stdout', '-l', 'eng'])).trim()
-  if (!ocrTools.pdftoppm) throw new Error('pdftoppm (poppler-utils) is not installed on the server, so scanned PDFs cannot be read.')
+  if (!ocrTools.pdftoppm) throw new Error('pdftoppm (poppler) is not installed on this computer, so scanned PDFs cannot be read. On a Mac: brew install poppler')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gradeai-ocr-'))
   try {
     await run('pdftoppm', ['-r', '200', '-png', '-l', String(maxPages), file, path.join(dir, 'p')])

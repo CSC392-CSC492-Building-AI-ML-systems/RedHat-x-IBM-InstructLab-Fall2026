@@ -75,7 +75,7 @@ export default function DocumentViewer({
 
     if (!storedFile || fileKind === 'text') {
       setStatus('error')
-      setErrorMsg('The original file is not stored on the server.')
+      setErrorMsg('The original file is not stored in GradeAI.')
       return
     }
 
@@ -154,7 +154,7 @@ export default function DocumentViewer({
   if (!storedFile) {
     return (
       <Notice kind="info">
-        The original file is not stored on the server for this submission.
+        The original file is not stored in GradeAI for this submission.
         {queueState === 'ocr' && ' OCR is currently in progress.'}
       </Notice>
     )

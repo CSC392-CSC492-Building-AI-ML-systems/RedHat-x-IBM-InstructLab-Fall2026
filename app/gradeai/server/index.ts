@@ -441,8 +441,8 @@ startMaintenance()
 recoverStuckOcr()
 app.listen(config.port, config.host, () => {
   console.log(`GradeAI listening on ${config.host}:${config.port} (public URL ${config.publicUrl})`)
-  if (!config.workerToken) console.warn('WORKER_TOKEN is not set: the Fir worker cannot connect until you set it.')
-  if (ocrBackend === 'none') console.warn('Neither GEMINI_API_KEY nor tesseract is configured: scanned submissions cannot be read.')
+  if (!config.workerToken) console.warn('WORKER_TOKEN is not set, so the model cannot connect. Run: npm run setup')
+  if (ocrBackend === 'none') console.warn('Neither GEMINI_API_KEY nor Tesseract is set up on this computer, so scanned submissions cannot be read. Set GEMINI_API_KEY in .env or run: brew install tesseract poppler')
   if (userCount() === 0) console.log(`No accounts yet. Open ${config.publicUrl} to create the first administrator.`)
 })
 

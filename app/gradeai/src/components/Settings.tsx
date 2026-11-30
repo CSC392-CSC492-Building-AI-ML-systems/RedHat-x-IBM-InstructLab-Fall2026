@@ -144,7 +144,7 @@ export default function Settings() {
           <Section title="AI Grading Model">
             <ModelBadge detailed />
             <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted-foreground)' }}>
-              Your fine-tuned model runs in a GPU job on Fir. Start it with <span className="mono">sbatch ~/gradeai/gradeai-model.sbatch</span>; while no job is running, uploads wait in the queue.
+              Your fine-tuned model runs in a GPU job on Fir. Run <span className="mono">npm run model:connect</span> on this computer to start it and connect; until then, uploads wait in the queue.
             </div>
             <div>
               <label htmlFor="s-system" className="mono text-[10px] uppercase tracking-widest block mb-1" style={{ color: 'var(--muted-foreground)' }}>System prompt sent with every request</label>
@@ -157,10 +157,10 @@ export default function Settings() {
             </div>
             <div className="text-[11px]" style={{ color: ocr.backend === 'gemini' || ocr.tesseract ? 'var(--muted-foreground)' : '#b45309' }}>
               {ocr.backend === 'gemini'
-                ? 'Scanned and photographed work is transcribed using the Gemini VLM.'
+                ? "Scanned and photographed work is transcribed by Google's Gemini API, so those files are sent to Google."
                 : ocr.tesseract
-                ? 'Scanned and photographed work is read on this server with Tesseract OCR.'
-                : 'OCR is not configured on the server (set GEMINI_API_KEY in .env or install tesseract-ocr and poppler-utils).'}
+                ? 'Scanned and photographed work is read on this computer with Tesseract OCR.'
+                : 'OCR is not set up on this computer, so scanned submissions will fail. Set GEMINI_API_KEY in .env, or on a Mac run: brew install tesseract poppler'}
             </div>
           </Section>
 

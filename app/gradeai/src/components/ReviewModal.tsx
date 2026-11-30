@@ -168,7 +168,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
     return (
       <div className="rounded p-4 text-xs leading-relaxed" style={{ background: 'var(--secondary)', color: 'var(--muted-foreground)', border: '1px solid var(--border)' }}>
         {sub!.queueState === 'ocr'
-          ? 'The server is still reading this scan.'
+          ? 'GradeAI is still reading this scan.'
           : hasVisualFile
             ? 'No readable text was extracted from this file.'
             : 'No readable text was found in this file. Download the original to look at it.'}
@@ -435,7 +435,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
         ) : (
           <div className="flex flex-col gap-3">
             {sub.fileKind !== 'text' && !sub.storedFile && (
-              <Notice kind="info">The original {sub.fileKind} file is not stored on the server.</Notice>
+              <Notice kind="info">The original {sub.fileKind} file is not stored in GradeAI.</Notice>
             )}
             {renderTextPane('max-h-[420px]')}
           </div>
