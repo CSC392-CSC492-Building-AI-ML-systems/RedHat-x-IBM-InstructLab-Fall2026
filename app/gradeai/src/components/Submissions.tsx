@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { personName, useApp, usePeople, usePerms } from '../context'
 import { confColor, fmtScore, longDate, scoreColor } from '../lib/format'
 import type { Submission } from '../lib/types'
+import { passedConsistency } from '../lib/consistency'
+import { AWAITING_SIGNOFF } from '../lib/defaults'
 import { AssignmentPicker } from './assignments'
 import { shortCourse } from './Sidebar'
 import { Bar, Button, Card, Empty, Label, Notice, StatusBadge } from './ui'
@@ -50,7 +52,10 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
   const selected = submissions.find(s => s.id === selectedId) ?? null
   const people = usePeople(filtered.slice(0, limit).flatMap(s => [s.gradedBy, s.approvedBy ?? '']).filter(x => x && x !== 'AI' && x !== '—'))
 
-  const highConfidence = inAssignment.filter(s => s.status === 'review' && (s.confidence ?? 0) >= settings.threshold && !s.similarity && s.criteria.length)
+  // Bulk approve only grades with nothing to check: the check runs agreed, the reply was in the trained
+  // format, and the grade waits only for sign-off (not for OCR, truncation or similarity).
+  const highConfidence = inAssignment.filter(s => s.status === 'review' && passedConsistency(s.consistency) && !s.formatIssues?.length
+    && !s.similarity && s.criteria.length && s.flagReason === AWAITING_SIGNOFF)
 
   async function approve(s: Submission) {
     await saveSubmission({ ...s, status: 'graded', flagReason: '', approvedBy: me.id, approvedAt: Date.now() })
@@ -77,7 +82,7 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
         </div>
         <div className="flex flex-wrap gap-2">
           {canApprove && highConfidence.length > 0 && (
-            <Button kind="secondary" size="sm" onClick={approveAll}>Approve {highConfidence.length} above {settings.threshold}% confidence</Button>
+            <Button kind="secondary" size="sm" onClick={approveAll}>Approve {highConfidence.length} whose check runs agreed</Button>
           )}
           <AssignmentPicker id="subs-assignment" value={assignment} onChange={a => { setAssignment(a); setSelectedId(null) }} />
         </div>
@@ -158,15 +163,19 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
                           {s.score !== null ? `${fmtScore(s.score)}/${s.total}` : '—'}
                         </td>
                         <td className="px-4 py-3">
-                          {s.confidence !== null ? (
+                          {s.modelReply !== undefined ? (
                             <div className="flex items-center gap-2">
-                              <div className="w-12"><Bar value={s.confidence} color={confColor(s.confidence)} /></div>
-                              <span className="mono text-[10px]" style={{ color: confColor(s.confidence) }}>{s.confidence}%</span>
+                              {s.formatIssues?.length
+                                ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title={s.formatIssues.join('; ')}>⚠ check</span>
+                                : <span className="mono text-[10px]" style={{ color: '#22c55e' }}>✓ ok</span>}
+                              {s.consistency?.requested ? (
+                                s.consistency.readable < 2
+                                  ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title="Too few check runs could be read">runs ?</span>
+                                  : s.consistency.disagreeing.length
+                                    ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title={`Check runs disagree on ${s.consistency.disagreeing.join(', ')}`}>runs ≠ {s.consistency.disagreeing.join(' ')}</span>
+                                    : <span className="mono text-[10px]" style={{ color: '#22c55e' }} title={`${s.consistency.readable} check runs agreed`}>runs =</span>
+                              ) : null}
                             </div>
-                          ) : s.modelReply !== undefined ? (
-                            s.formatIssues?.length
-                              ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title={s.formatIssues.join('; ')}>⚠ check</span>
-                              : <span className="mono text-[10px]" style={{ color: '#22c55e' }}>✓ ok</span>
                           ) : <span className="mono text-xs" style={{ color: 'var(--muted-foreground)' }}>—</span>}
                         </td>
                         <td className="px-4 py-3">
@@ -220,7 +229,7 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
 
                 {selected.confidence !== null && (
                   <div className="rounded p-3" style={{ background: 'var(--secondary)' }}>
-                    <Label className="mb-2">AI Confidence</Label>
+                    <Label className="mb-2">Check-run agreement</Label>
                     <div className="flex items-center gap-3">
                       <Bar value={selected.confidence} color={confColor(selected.confidence)} height={8} />
                       <span className="mono text-sm" style={{ color: confColor(selected.confidence) }}>{selected.confidence}%</span>

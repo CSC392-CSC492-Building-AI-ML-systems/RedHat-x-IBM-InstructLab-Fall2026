@@ -313,7 +313,7 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
               <div className="flex items-center justify-between mb-4 gap-4">
                 <div className="min-w-0">
                   <div className="text-sm truncate" style={{ color: 'var(--foreground)' }}>{selected.student}</div>
-                  <div className="mono text-[11px]" style={{ color: 'var(--muted-foreground)' }}>AI Feedback Preview{selected.confidence !== null ? ` · confidence ${selected.confidence}%` : ''}{selected.model ? ` · ${selected.model}` : ''}</div>
+                  <div className="mono text-[11px]" style={{ color: 'var(--muted-foreground)' }}>AI Feedback Preview{selected.confidence !== null ? ` · check runs agree on ${selected.confidence}% of criteria` : ''}{selected.model ? ` · ${selected.model}` : ''}</div>
                 </div>
                 <div className="text-2xl shrink-0" style={{ color: scoreColor(selected.score, selected.total) }}>{fmtScore(selected.score)}/{selected.total}</div>
               </div>
