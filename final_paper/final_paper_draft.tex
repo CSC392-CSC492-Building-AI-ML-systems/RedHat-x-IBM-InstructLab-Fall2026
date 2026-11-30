@@ -142,7 +142,7 @@ Chain-of-thought prompting~\cite{wei2022cot} improves LLM reasoning, and LLM-as-
 Self-Instruct~\cite{wang2023selfinstruct} showed that a model can generate its own instruction-tuning data from a few seed tasks. LAB~\cite{sudalairaj2024lab}, the method behind InstructLab~\cite{instructlab}, organises seeds in a taxonomy of \emph{knowledge} (facts grounded in source documents) and \emph{compositional skills} (tasks, optionally grounded in a user-supplied context), expands them with a teacher model, filters the results with the teacher as a judge, and trains in phases (knowledge first, then skills). Our flawed answers are close in spirit to counterfactually augmented data~\cite{kaushik2020learning}: minimal edits to an input that change its label while keeping everything else, which teach a model the difference that matters. Training on model-generated data also carries known risks, including loss of diversity when models are trained on their own outputs~\cite{shumailov2024collapse}; we keep the human-written seeds and rubrics as the fixed anchor of the data. We fine-tune with LoRA~\cite{hu2022lora}, which trains low-rank updates to frozen weights; QLoRA~\cite{dettmers2023qlora} adds 4-bit quantization when memory is short.
 
 \subsection{Uncertainty Quantification and Selective Classification}
-Self-consistency~\cite{wang2023selfconsistency} samples several reasoning paths and takes the majority answer; the size of the majority is a natural confidence signal. Selective classification~\cite{geifman2017selective,chow1970optimum} lets a model abstain on inputs where it is unsure, trading coverage for accuracy, and conformal prediction~\cite{angelopoulos2021gentle} gives distribution-free guarantees for such sets. Our planned flagging rule (\cref{sec:sc}) is a selective classifier whose abstentions go to a TA; it uses run-to-run agreement on each rubric criterion as the score.
+Self-consistency~\cite{wang2023selfconsistency} samples several reasoning paths and takes the majority answer; the size of the majority is a natural confidence signal. Selective classification~\cite{geifman2017selective,chow1970optimum} lets a model abstain on inputs where it is unsure, trading coverage for accuracy, and conformal prediction~\cite{angelopoulos2021gentle} gives distribution-free guarantees for such sets. The flagging rule we tested (\cref{sec:sc}) is a selective classifier whose abstentions go to a TA; it uses run-to-run agreement on each rubric criterion as the score.
 
 %==============================================================================
 \section{System Architecture and Methodology}\label{sec:method}
@@ -432,25 +432,19 @@ In the prototype, the model returns, for each criterion, a level, points and a s
 % Source: app/gradeai/server/queue.ts (flag rule), src/lib/grading.ts (schema), src/lib/defaults.ts (threshold 70), src/components/ReviewModal.tsx (override log).
 \todo{}{Add a screenshot of the review screen (\file{figures/dashboard.png}).}
 
-Self-reported confidence from a fine-tuned model is a weak signal, which is why we planned the agreement-based rule below.
+Self-reported confidence from a fine-tuned model is a weak signal, so we also tested an agreement-based rule (\cref{sec:sc}).
 
 % \begin{figure}[t]\centering
 %   \includegraphics[width=0.9\linewidth]{figures/dashboard.png}
 %   \caption{TA review screen in \gradeai{}.}\label{fig:dashboard}
 % \end{figure}
 
-\subsection{Planned: Self-Consistency Flagging}\label{sec:sc}
-The planned rule grades each submission $x$ in $k=5$ independent runs. Let $\ell_i^{(j)}(x)\in\levels=\{\lvl{full},\lvl{partial},\lvl{minimal},\lvl{none}\}$ be the level given to criterion $i$ in run $j$, with $\ell_i^{(j)}=\bot$ if the run's output is invalid. The agreement on criterion $i$ is the share of runs that give the majority level,
-\begin{equation}\label{eq:agree}
-  C_i(x)=\max_{l\in\levels}\frac{1}{k}\sum_{j=1}^{k}\indic\!\left[\ell_i^{(j)}(x)=l\right],
-\end{equation}
-the consensus level is the $l$ that attains the maximum, and the submission is flagged if any criterion falls below a threshold $\tau$ or any run is invalid:
-\begin{equation}\label{eq:flag}
-  g(x)=1 \iff \exists\, i:\; C_i(x)<\tau \;\;\lor\;\; \exists\, j:\ \text{run } j \text{ is invalid}.
-\end{equation}
-With $k=5$, $\tau=0.8$ flags any criterion on which two or more runs disagree with the majority. Unflagged submissions receive the consensus grade, still subject to spot checks; flagged ones go to the review screen. Our targets are that at most 20\% of submissions are flagged and that flagged grades are wrong at least twice as often as unflagged ones.
-This rule is not yet implemented: the evaluation decodes at temperature 0, so repeated runs are identical, and the team has not yet decided how the five runs should differ (sampling temperature, or paraphrased prompts).
-\todo{}{Decide how the five runs differ, implement it in \file{eval/metrics.py} and the worker, and fill \cref{tab:rq_triage}; otherwise move this subsection to future work.}
+\subsection{Flagging Inconsistent Grades Across Runs}\label{sec:sc}
+We graded each of the 101 submissions in Group B v4 five times with the \gradeai{} adapter (V2) at each of four temperatures (0, 0.3, 0.5, and 0.7). Higher temperatures allow more variation in the model's responses. For each submission, we kept the prompt fixed and used a different random seed for each of the five runs at a given temperature. We kept the original grade from the evaluation at temperature 0 and used the repeated runs to decide whether the submission needed TA review.
+
+At each temperature, we compared the five runs one rubric criterion at a time. We flagged the submission if two valid predictions differed in either the level or the points awarded. For example, if four runs gave full credit for the inductive step and one gave partial credit, we flagged the submission. We excluded invalid predictions (for example, a reply that could not be parsed), so a criterion needed at least two valid predictions to trigger a flag. Our targets were to flag at most 20\% of submissions and to see a grading error rate at least twice as high in flagged submissions as in unflagged submissions. \Cref{sec:res_triage} reports how often this rule flagged submissions and how many of those submissions contained a grading error.
+% Source: Slurm job 6696570 (~/gradeai-groupb-temp: config.json; flag rule in analyze_groupb_temperature.py).
+% Seeds 1-5, 301-305, 501-505, 701-705; top-p 1, at most 2,048 tokens, thinking off; saved eval-prompt-v3 prompts of job 4589085.
 
 %==============================================================================
 \section{Experimental Setup and Benchmarking}\label{sec:setup}
@@ -462,9 +456,9 @@ This rule is not yet implemented: the evaluation decodes at temperature 0, so re
   \item[RQ3] \emph{Invariance and robustness.} Does the model keep its grade when an answer is paraphrased or has typos and grammar mistakes, lower it when a step is removed or an error added, and ignore embedded instructions? (Target: $\ge 90\%$ paraphrase consistency.)
   \item[RQ4] \emph{Ablation.} What do the knowledge stage and the grading stage each contribute, and how does grade-first data compare with fixed-rubric data?
   \item[RQ5] \emph{Generation method.} Does the InstructLab pipeline produce better training data than generating it directly with a frontier model such as Claude Opus 5.5?
-  \item[RQ6] \emph{Triage.} Does the flagging rule of \cref{eq:flag} concentrate errors in the flagged submissions?
+  \item[RQ6] \emph{Triage.} Does the flagging rule of \cref{sec:sc} concentrate errors in the flagged submissions?
 \end{description}
-RQ1 is answered in \cref{sec:res_data}, RQ2--RQ4 in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4}. RQ5 and RQ6 have no results yet.
+RQ1 is answered in \cref{sec:res_data}, RQ2--RQ4 in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4}. RQ6 is answered in \cref{sec:res_triage}, and RQ5 has no result yet.
 
 \subsection{Test Sets}\label{sec:testset}
 Both test sets are kept out of generation and training, pinned by SHA-256 hash, and given to the model only through the evaluation suite, which refuses to run on a file with the wrong hash.
@@ -498,7 +492,7 @@ and breakdowns by topic, test type and reference level. Headline metrics come wi
 %==============================================================================
 \section{Results and Discussion}\label{sec:results}
 \begin{center}\fbox{\parbox{0.92\linewidth}{\small
-\textbf{Status note (delete before submission).} The numbers in \cref{sec:res_data} are measured and come from the repository. The numbers in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4} are measured on Fir (job IDs in the source comments) and still need to be copied into \file{results/}. Every number in blue in \cref{sec:res_triage} is a placeholder.
+\textbf{Status note (delete before submission).} The numbers in \cref{sec:res_data} are measured and come from the repository. The numbers in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4} are measured on Fir (job IDs in the source comments) and still need to be copied into \file{results/}.
 }}\end{center}
 
 \subsection{Label Fidelity of Grade-First Data (RQ1)}\label{sec:res_data}
@@ -651,21 +645,45 @@ The evaluation prompt has an output-format block that the training prompts lack 
 % Source: Fir jobs 6262009 (A) and 6466681 (B), FT_ONLY runs from branch feature/eval-prompt-train-v1.
 
 \subsection{Triage Efficacy (RQ6)}\label{sec:res_triage}
-\begin{table}[t]
+At temperature 0.3, the strict rule flagged 16 of the 101 submissions for TA review (15.8\%). The model's original grade disagreed with the reference label on at least one rubric criterion in 12 of the 16 flagged submissions (75\%) and in 14 of the 85 unflagged submissions (16.5\%). Grading errors were 4.6 times as common in the flagged group. The rule met both targets in \cref{sec:sc} on this dataset, though it caught only 12 of the 26 submissions with a grading error (46\%).
+
+Temperature 0.3 gave the best balance between catching errors and keeping the review workload low (\cref{tab:rq_temps}). At temperature 0, the five runs produced nearly identical grades, and the rule flagged only one submission. At both 0.5 and 0.7, the number rose to 25 submissions (24.8\%), above the 20\% target, while the error ratio fell to 3.5. Grades also varied more on criteria the model had originally scored correctly. The rule flagged 9 such criteria at 0.3, compared with 23 at 0.5 and 19 at 0.7.
+
+Repeated grading can miss errors when the model gives the same grade each time. Across the three temperatures above zero, the rule never flagged 13 of the 29 criteria where the original grade differed from the reference label. We chose the temperature and the rule using the same 101 submissions we used to evaluate them. The \gradeai{} app also uses a different prompt, so it may flag a different share of submissions in practice.
+
+\begin{table}[!htb]
 \centering
-\caption{Coverage and error concentration under the flagging rule (\cref{eq:flag}).}
+\caption{The strict flagging rule (\cref{sec:sc}) at temperature 0.3 on Group B v4.}
 \label{tab:rq_triage}
 \small
 \begin{tabular}{lccc}
 \toprule
-Group & Submissions (\%) & Accuracy (\%) & Share of all errors (\%)\\
+Group & Submissions (\%) & Error-free (\%) & Share of error submissions (\%)\\
 \midrule
-Unflagged (accepted) & \ph{--} & \ph{--} & \ph{--}\\
-Flagged (TA review) & \ph{--} & \ph{--} & \ph{--}\\
+Unflagged (accepted) & 85 (84.2) & 83.5 & 53.8\\
+Flagged (TA review) & 16 (15.8) & 25.0 & 46.2\\
 \bottomrule
 \end{tabular}
-% TODO [Evaluation lead]: Fill once self-consistency flagging exists (sec:sc). Add a coverage--risk
-% curve that sweeps tau.
+% Source: Slurm job 6696570, re-analysed with the reference labels only (~/gradeai-groupb-temp/results/6696570/analysis_label_only/label_only.json).
+% Errors: the 29 criteria where the temperature-0 grade of job 4589085 differs from the label (26 submissions).
+\end{table}
+
+\begin{table}[!htb]
+\centering
+\caption{The strict flagging rule at each temperature on Group B v4.}
+\label{tab:rq_temps}
+\small
+\begin{tabularx}{\linewidth}{c*{5}{>{\centering\arraybackslash}X}}
+\toprule
+Temperature & Flagged & Errors caught (/26) & Correct flagged (/295) & Wrong (\%), flagged / unflagged & Ratio (95\% CI)\\
+\midrule
+0 & 1 (1.0\%) & 1 & 0 & 100 / 25.0 & --\\
+\textbf{0.3} & \textbf{16 (15.8\%)} & \textbf{12} & \textbf{9} & \textbf{75.0 / 16.5} & \textbf{4.6 (2.8--9.1)}\\
+0.5 & 25 (24.8\%) & 14 & 23 & 56.0 / 15.8 & 3.5 (1.8--7.9)\\
+0.7 & 25 (24.8\%) & 14 & 19 & 56.0 / 15.8 & 3.5 (2.0--9.2)\\
+\bottomrule
+\end{tabularx}
+% Source: same as tab:rq_triage (label_only.json, strict rule). CIs: percentile bootstrap over question_id, 2,000 resamples, seed 0.
 \end{table}
 
 \subsection{Qualitative Error Analysis}
@@ -716,7 +734,7 @@ We disclose the following uses of AI tools. (i) Qwen3.8-27B (and, in early runs,
 InstructLab makes it possible to fine-tune a local grader without any real student work, but for rubric grading its default pipeline produced data with invented rubrics, few flawed answers and labels no better than the teacher's judgement. We replaced it step by step: 48 original questions with machine-checked, single-source rubrics; a pipeline that keeps each rubric fixed; and grade-first generation, in which code decides every grade, the teacher only writes correct references, minimal rewrites and reasons, and code builds and grades automata and regular expressions. On an audited sample, the generated levels agreed with the audited ones on 97.7\% of criteria, and the remaining errors were concentrated where code leaves the decision to the teacher. The general lesson is that when the label of a synthetic example can be decided before the example is written, it should be: the teacher model is far more reliable at writing text to a specification than at judging it.
 Fine-tuning Qwen3.8-27B on this data raises criterion agreement from 81.4\% to 95.3\% on new answers to the training questions, and from 88.0\% to 91.4\% on new questions, where the gain is not significant.
 
-Future work includes self-consistency flagging (\cref{sec:sc}); answers with cascading errors, which need an explicit rule for how errors propagate; extending code checking to more topics, for example checking induction algebra symbolically; aligning the \gradeai{} prompt with the training format and measuring TA time and agreement on real, consented submissions under institutional review; and extending the taxonomy to MAT102.
+Future work includes applying the flagging rule in \gradeai{} and validating it with the app's own prompt (\cref{sec:sc}); answers with cascading errors, which need an explicit rule for how errors propagate; extending code checking to more topics, for example checking induction algebra symbolically; aligning the \gradeai{} prompt with the training format and measuring TA time and agreement on real, consented submissions under institutional review; and extending the taxonomy to MAT102.
 
 \section*{Acknowledgments}
 We thank our instructor Rutwa Engineer, our mentors at Red Hat and IBM \todo{}{names}, David Liu and Daniel Zingaro for the CSC236 course notes, and the Digital Research Alliance of Canada for compute on Fir (allocation \file{def-engine14}).
