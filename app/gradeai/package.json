@@ -17,7 +17,9 @@
     "model:status": "bash scripts/fir.sh status",
     "model:log": "bash scripts/fir.sh log",
     "model:stop": "bash scripts/fir.sh stop",
-    "mock-model": "python3 scripts/mock-model.py 8001 local-key"
+    "model:why": "bash scripts/fir.sh why",
+    "mock-model": "python3 scripts/mock-model.py 8001 local-key",
+    "test:trained": "esbuild scripts/trained-cli.ts --bundle --platform=node --format=esm --outfile=dist-server/trained-cli.mjs --log-level=warning && python3 scripts/test_trained.py"
   },
   "dependencies": {
     "@fontsource/dm-mono": "^5.2.5",

@@ -46,7 +46,7 @@ interface Ctx {
   addExport: (e: Omit<ExportRecord, 'id'>) => Promise<void>
   logActivity: (type: ActivityType, title: string, body: string) => Promise<void>
   uploadBatch: (rubricId: string, options: { flagLow: boolean; detailed: boolean; plagiarism: boolean }, files: UploadFile[], onProgress?: (pct: number) => void) => Promise<{ batchId: string; ids: string[] }>
-  regrade: (id: string) => Promise<void>
+  regrade: (id: string, rubricId?: string) => Promise<void>
   cancelBatch: (batchId: string) => Promise<number>
   importRubric: (text: string, assignment: string) => Promise<Omit<R, 'id' | 'createdBy' | 'updatedAt' | 'version'>>
   download: typeof downloadFile
@@ -241,8 +241,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return { batchId, ids }
   }, [])
 
-  const regrade = useCallback(async (id: string) => {
-    await guard(async () => { await api(`/submissions/${encodeURIComponent(id)}/regrade`, { method: 'POST', body: {} }) })
+  const regrade = useCallback(async (id: string, rubricId?: string) => {
+    await guard(async () => { await api(`/submissions/${encodeURIComponent(id)}/regrade`, { method: 'POST', body: rubricId ? { rubricId } : {} }) })
   }, [guard])
 
   const cancelBatch = useCallback(async (batchId: string) => {

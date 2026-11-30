@@ -4,6 +4,7 @@
 #   npm run model:start [-- 8]     only submit the model job (hours, default MODEL_HOURS or 4)
 #   npm run model:status           is the job waiting, loading or ready?
 #   npm run model:log              end of the model job's log on Fir
+#   npm run model:why              how the last model job ended
 #   npm run model:stop             cancel the model job (frees your group's GPU time)
 # You sign in to Fir (with MFA) once; later commands reuse that sign-in for up to 12 hours.
 set -euo pipefail
@@ -38,9 +39,10 @@ read_info() {
   local out k v
   out="$(fir info)" || { say "Couldn't ask Fir about the model job. Is ~/gradeai set up there? (see README)"; return 1; }
   STATE=NONE JOB="" NODE="" REASON="" READY=0 MODEL_PORT="" MODEL_KEY="" MODEL_END="" JOB_MODEL=""
+  LAST_JOB="" LAST_FAIL="" LAST_NODE=""
   while IFS='=' read -r k v; do
     case "$k" in
-      STATE|JOB|NODE|REASON|READY|MODEL_PORT|MODEL_KEY|MODEL_END) printf -v "$k" '%s' "$v" ;;
+      STATE|JOB|NODE|REASON|READY|MODEL_PORT|MODEL_KEY|MODEL_END|LAST_JOB|LAST_FAIL|LAST_NODE) printf -v "$k" '%s' "$v" ;;
       MODEL_NAME) JOB_MODEL="$v" ;;
     esac
   done <<<"$out"
@@ -69,6 +71,7 @@ cmd_status() {
 }
 
 cmd_log() { sign_in; fir log "${1:-40}"; }
+why_ended() { [[ -n "${1:-}" ]] || return 0; say "Why job $1 ended:"; fir why "$1" 2>/dev/null | sed 's/^/    /' || true; }
 cmd_stop() { sign_in; fir stop; }
 
 FORWARD=""
@@ -117,12 +120,19 @@ cmd_connect() {
     sleep 5; read_info
   fi
 
-  local last=""
+  local last="" watched="$JOB" retries=0
   while ! [[ "$STATE" == RUNNING && -n "$MODEL_PORT" ]]; do
+    [[ -n "$JOB" ]] && watched="$JOB"
+    if [[ "$STATE" == NONE && "$LAST_FAIL" == bad_gpu && "$LAST_JOB" == "$watched" ]] && (( retries < 3 )); then
+      retries=$((retries + 1))
+      say "Job $watched got a node whose GPU doesn't work (${LAST_NODE:-unknown}). Fir will skip that node; starting a new job (retry $retries of 3)…"
+      submit "$HOURS" || exit 1
+      sleep 5; read_info; last=""; continue
+    fi
     case "$STATE" in
       PENDING) [[ "$last" == PENDING ]] || say "Job $JOB is waiting for a GPU on Fir (${REASON:-queued}). This can take a while; files wait in GradeAI meanwhile." ;;
       RUNNING) [[ "$last" == RUNNING ]] || say "Job $JOB started on $NODE; preparing the model…" ;;
-      NONE) say "The model job ended before it was ready. See what happened with: npm run model:log"; exit 1 ;;
+      NONE) say "The model job ended before it was ready."; why_ended "$watched"; say "More with: npm run model:log"; exit 1 ;;
       *) say "Job $JOB is $STATE." ;;
     esac
     last="$STATE"
@@ -130,6 +140,7 @@ cmd_connect() {
   done
 
   open_tunnel
+  local tunnel_job="$JOB"
   say "Tunnel open: model job $JOB on $NODE${MODEL_END:+ (ends $(when "$MODEL_END"))}."
   trap finish INT TERM
 
@@ -148,7 +159,8 @@ cmd_connect() {
     ticks=$((ticks + 1))
     if signed_in && (( ticks % 8 == 0 )) && read_info; then
       if ! [[ "$STATE" == RUNNING && "127.0.0.1:$TUNNEL_PORT:$NODE:$MODEL_PORT" == "$FORWARD" ]]; then
-        say "The model job on Fir has ended. Start a new one with: npm run model:connect"
+        say "The model job on Fir has ended."; why_ended "$tunnel_job"
+        say "Start a new one with: npm run model:connect"
         break
       fi
     fi
@@ -159,7 +171,8 @@ cmd_connect() {
       if [[ "$STATE" == RUNNING && -n "$MODEL_PORT" && "127.0.0.1:$TUNNEL_PORT:$NODE:$MODEL_PORT" == "$FORWARD" ]]; then
         FORWARD=""; open_tunnel && say "Reconnected. Grading resumes."
       else
-        say "The model job on Fir has ended. Start a new one with: npm run model:connect"
+        say "The model job on Fir has ended."; why_ended "$tunnel_job"
+        say "Start a new one with: npm run model:connect"
         break
       fi
     fi
@@ -172,6 +185,7 @@ case "${1:-}" in
   start) cmd_start "${2:-}" ;;
   status) cmd_status ;;
   log) cmd_log "${2:-}" ;;
+  why) sign_in; fir why "${2:-}" ;;
   stop) cmd_stop ;;
-  *) sed -n '2,8p' "$0"; exit 2 ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
 esac

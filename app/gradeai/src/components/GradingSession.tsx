@@ -3,6 +3,8 @@ import type { Submission, View } from '../lib/types'
 import { useApp } from '../context'
 import { ACCEPT, formatBytes, guessStudentFromFilename, prepareFiles, type PreparedFile } from '../lib/files'
 import { matchRoster } from '../lib/grading'
+import { trainedFormatProblems } from '../lib/trained'
+import { clearBestRubric, indexRubrics } from '../lib/rubricMatch'
 import { ApiError } from '../lib/api'
 import { fmtScore, scoreColor } from '../lib/format'
 import { Bar, Button, Card, Checkbox, Label, Notice, Spinner, StarIcon, UploadIcon } from './ui'
@@ -43,8 +45,6 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
   const [dragOver, setDragOver] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reviewId, setReviewId] = useState<string | null>(null)
-  const [flagLow, setFlagLow] = useState(true)
-  const [detailed, setDetailed] = useState(true)
   const [plagiarism, setPlagiarism] = useState(settings.plagiarism)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -60,6 +60,17 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
     if (!rubricId || !rubrics.find(r => r.id === rubricId)) setRubricId(sortedRubrics[0]?.id ?? '')
   }, [rubrics, rubricId, sortedRubrics])
   const rubric = rubrics.find(r => r.id === rubricId) ?? null
+  const rubricProblems = useMemo(() => (rubric ? trainedFormatProblems(rubric) : []), [rubric])
+  const rubricName = (id: string) => rubrics.find(r => r.id === id)?.name ?? 'another rubric'
+
+  // Which rubric each file looks like it answers (null when unclear), to catch a batch about to be
+  // graded against the wrong question.
+  const matchIndex = useMemo(() => indexRubrics(rubrics.filter(r => !trainedFormatProblems(r).length)), [rubrics])
+  const fileMatch = useMemo(() => {
+    const m = new Map<string, string | null>()
+    for (const f of staged) m.set(f.key, f.error ? null : clearBestRubric(f.text, matchIndex))
+    return m
+  }, [staged, matchIndex])
 
   const rows = useMemo(
     () => submissions.filter(s => s.batchId && batchIds.includes(s.batchId)).sort((a, b) => a.submittedAt - b.submittedAt || a.file.localeCompare(b.file)),
@@ -87,7 +98,7 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
     }
   }
 
-  async function startGrading() {
+  async function startGrading(perFile = false) {
     const ready = staged.filter(s => !s.error)
     if (!ready.length) {
       if (!staged.length) inputRef.current?.click()
@@ -95,19 +106,37 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
       return
     }
     if (!rubric) { notify('Choose a rubric first.', 'warn'); return }
+    // One batch per rubric: the selected one, or (perFile) the rubric each file looks like it answers.
+    const groups = new Map<string, Staged[]>()
+    for (const f of ready) {
+      const id = (perFile && fileMatch.get(f.key)) || rubric.id
+      groups.set(id, [...(groups.get(id) ?? []), f])
+    }
+    for (const id of groups.keys()) {
+      const r = rubrics.find(x => x.id === id)
+      const problems = r ? trainedFormatProblems(r) : ['it no longer exists.']
+      if (problems.length) { notify(`${r?.name ?? 'A rubric'} isn't in the format the model was trained on: ${problems[0]}`, 'warn'); return }
+    }
     setUploading(0)
+    let sent = 0
     try {
-      const { batchId, ids } = await uploadBatch(
-        rubric.id,
-        { flagLow, detailed, plagiarism },
-        ready.map(f => ({ key: f.key, name: f.name, student: f.student, studentId: f.studentId, email: f.email, kind: f.kind, text: f.text, blob: f.blob })),
-        pct => setUploading(pct),
-      )
-      setBatchIds(b => [...b, batchId])
-      setStaged(list => list.filter(s => s.error))
+      for (const [id, files] of groups) {
+        const before = sent
+        const { batchId, ids } = await uploadBatch(
+          id,
+          { flagLow: true, detailed: true, plagiarism },
+          files.map(f => ({ key: f.key, name: f.name, student: f.student, studentId: f.studentId, email: f.email, kind: f.kind, text: f.text, blob: f.blob })),
+          pct => setUploading(Math.round(((before + (pct / 100) * files.length) / ready.length) * 100)),
+        )
+        sent += ids.length
+        setBatchIds(b => [...b, batchId])
+        const keys = new Set(files.map(f => f.key))
+        setStaged(list => list.filter(s => !keys.has(s.key)))
+      }
+      const with_ = groups.size > 1 ? `, each with its matching rubric (${groups.size} rubrics)` : ''
       notify(model.online
-        ? `${ids.length} file${ids.length === 1 ? '' : 's'} queued — the model is grading now.`
-        : `${ids.length} file${ids.length === 1 ? '' : 's'} queued. They'll be graded when the Fir model connects.`)
+        ? `${sent} file${sent === 1 ? '' : 's'} queued${with_} — the model is grading now.`
+        : `${sent} file${sent === 1 ? '' : 's'} queued${with_}. They'll be graded when the Fir model connects.`)
     } catch (e) {
       notify(e instanceof ApiError ? e.message : 'Upload failed. Check your connection and try again.', 'error')
     } finally {
@@ -128,6 +157,17 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
     notify(`${failed.length} file${failed.length === 1 ? '' : 's'} queued again.`)
   }
 
+  // A finished list graded with one rubric, while a different one is now selected: offer to regrade it.
+  const listRubrics = new Set(rows.map(r => r.rubricId))
+  const regradeTarget = rubric && !rubricProblems.length && !staged.length && !pendingRows.length && rows.length > 0
+    && listRubrics.size === 1 && !listRubrics.has(rubric.id) ? rubric : null
+  async function regradeListWithSelected() {
+    if (!regradeTarget) return
+    const list = rows.filter(r => r.rubricId !== regradeTarget.id && r.status !== 'pending')
+    for (const r of list) await regrade(r.id, regradeTarget.id).catch(() => undefined)
+    notify(`${list.length} file${list.length === 1 ? '' : 's'} queued again with ${regradeTarget.name}.`)
+  }
+
   function clearList() {
     setStaged([])
     setBatchIds([])
@@ -139,6 +179,9 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
   const reviewCount = rows.filter(f => f.status === 'review').length
   const errorCount = rows.filter(f => f.status === 'error').length
   const readyCount = staged.filter(s => !s.error).length
+  const mismatched = staged.filter(f => !f.error && fileMatch.get(f.key) && fileMatch.get(f.key) !== rubricId)
+  const otherTargets = [...new Set(mismatched.map(f => fileMatch.get(f.key)!))]
+  const targetCounts = otherTargets.map(id => `${mismatched.filter(f => fileMatch.get(f.key) === id).length} → ${rubricName(id)}`).join(', ')
 
   return (
     <div className="p-4 md:p-8 max-w-screen-xl mx-auto">
@@ -224,6 +267,9 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
                       />
                       <div className="mono text-[11px] truncate" style={{ color: f.error ? '#ef4444' : 'var(--muted-foreground)' }}>
                         {f.error ?? `${f.name} · ${formatBytes(f.size)} · ${KIND_LABEL[f.kind]}${f.pages ? ` · ${f.pages}p` : ''}`}
+                        {!f.error && fileMatch.get(f.key) && fileMatch.get(f.key) !== rubricId && (
+                          <span style={{ color: '#d97706' }}> · looks like {rubricName(fileMatch.get(f.key)!)}</span>
+                        )}
                       </div>
                     </div>
                     <span className="mono text-[10px] px-2 py-0.5 rounded shrink-0" style={{ background: f.error ? 'rgba(239,68,68,0.1)' : 'var(--secondary)', color: f.error ? '#ef4444' : 'var(--muted-foreground)' }}>
@@ -266,7 +312,7 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
               <div className="flex items-center justify-between mb-4 gap-4">
                 <div className="min-w-0">
                   <div className="text-sm truncate" style={{ color: 'var(--foreground)' }}>{selected.student}</div>
-                  <div className="mono text-[11px]" style={{ color: 'var(--muted-foreground)' }}>AI Feedback Preview · confidence {selected.confidence ?? '—'}%{selected.model ? ` · ${selected.model}` : ''}</div>
+                  <div className="mono text-[11px]" style={{ color: 'var(--muted-foreground)' }}>AI Feedback Preview{selected.confidence !== null ? ` · confidence ${selected.confidence}%` : ''}{selected.model ? ` · ${selected.model}` : ''}</div>
                 </div>
                 <div className="text-2xl shrink-0" style={{ color: scoreColor(selected.score, selected.total) }}>{fmtScore(selected.score)}/{selected.total}</div>
               </div>
@@ -316,10 +362,14 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
                     <div className="min-w-0">
                       <div className="text-xs" style={{ color: 'var(--foreground)' }}>{r.name}</div>
                       <div className="mono text-[10px]" style={{ color: 'var(--muted-foreground)' }}>{r.criteria.length} criteria · {r.totalPoints} pts · {r.assignment}</div>
+                      {trainedFormatProblems(r).length > 0 && <div className="mono text-[10px] mt-0.5" style={{ color: '#f59e0b' }}>Not in the trained format yet</div>}
                     </div>
                   </label>
                 ))}
               </div>
+            )}
+            {rubric && rubricProblems.length > 0 && (
+              <Notice className="mt-3">This rubric can't be used with the model until it matches the trained format: {rubricProblems[0]}{rubricProblems.length > 1 ? ` (+${rubricProblems.length - 1} more)` : ''} Fix it under Rubrics.</Notice>
             )}
             <Button kind="dashed" size="sm" className="w-full mt-3" onClick={() => setActiveView('rubrics')}>+ Upload new rubric</Button>
           </Card>
@@ -331,10 +381,24 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
 
           <Card className="p-5">
             <Label className="mb-3">Options</Label>
-            <Checkbox id="opt-flag" checked={flagLow} onChange={setFlagLow} label={`Flag low-confidence grades for review (< ${settings.threshold}%)`} />
-            <Checkbox id="opt-feedback" checked={detailed} onChange={setDetailed} label="Include per-criterion feedback" />
             <Checkbox id="opt-plag" checked={plagiarism} onChange={setPlagiarism} label="Detect plagiarism (pairwise)" />
+            <div className="text-[11px] leading-relaxed mt-2" style={{ color: 'var(--muted-foreground)' }}>
+              The model gives each criterion a level and a one-line reason, as it was trained to. Grades whose reply doesn't check out go to review{settings.autoApprove ? '' : ', and every grade waits for a TA to sign off'}.
+            </div>
           </Card>
+
+          {uploading === null && readyCount > 0 && rubric && mismatched.length > 0 && (
+            <Notice>
+              {otherTargets.length === 1 && mismatched.length === readyCount
+                ? <>These files look like answers to <b>{rubricName(otherTargets[0])}</b>, not {rubric.name}.</>
+                : <>{mismatched.length} of {readyCount} files look like answers to a different question than {rubric.name}: {targetCounts}. A batch grades every file with one rubric.</>}
+              <div className="flex flex-wrap gap-2 mt-3">
+                {otherTargets.length === 1 && mismatched.length === readyCount
+                  ? <Button size="sm" onClick={() => setRubricId(otherTargets[0])}>Use {rubricName(otherTargets[0])}</Button>
+                  : <Button size="sm" onClick={() => startGrading(true)}>Grade each with its matching rubric</Button>}
+              </div>
+            </Notice>
+          )}
 
           {uploading !== null ? (
             <Button size="lg" className="w-full" disabled><Spinner light /> Uploading… {uploading}%</Button>
@@ -343,11 +407,18 @@ export default function GradingSession({ setActiveView }: { setActiveView: (v: V
               <Spinner light /> {model.online ? 'Grading…' : 'Waiting for model…'} <span className="mono text-[11px] opacity-80">Stop</span>
             </Button>
           ) : (
-            <Button size="lg" className="w-full" onClick={startGrading} disabled={reading || (!!staged.length && !rubric)}>
-              {stage === 'done' && !readyCount ? '✓ Grading Complete' : <><StarIcon /> Start Grading{readyCount ? ` (${readyCount})` : ''}</>}
+            <Button size="lg" kind={mismatched.length ? 'secondary' : undefined} className="w-full" onClick={() => startGrading()} disabled={reading || (!!staged.length && (!rubric || rubricProblems.length > 0))}>
+              {stage === 'done' && !readyCount ? '✓ Grading Complete'
+                : mismatched.length && rubric ? <>Grade all with {rubric.name} anyway</>
+                : <><StarIcon /> Start Grading{readyCount ? ` (${readyCount})` : ''}</>}
             </Button>
           )}
 
+          {regradeTarget && (
+            <Button kind="secondary" size="sm" className="w-full" onClick={regradeListWithSelected}>
+              Regrade these {rows.length} file{rows.length === 1 ? '' : 's'} with {regradeTarget.name}
+            </Button>
+          )}
           {errorCount > 0 && !pendingRows.length && (
             <Button kind="secondary" size="sm" className="w-full" onClick={retryFailed}>Retry {errorCount} failed</Button>
           )}

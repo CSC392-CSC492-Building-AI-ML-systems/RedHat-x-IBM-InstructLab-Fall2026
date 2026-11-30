@@ -16,7 +16,8 @@ import {
 } from './queue'
 import { matchRoster } from '../src/lib/grading'
 import { DEFAULT_SETTINGS, SEED_RUBRICS } from '../src/lib/defaults'
-import type { Submission } from '../src/lib/types'
+import { trainedFormatProblems } from '../src/lib/trained'
+import type { Rubric, Submission } from '../src/lib/types'
 
 const app = express()
 app.disable('x-powered-by')
@@ -214,8 +215,10 @@ function safeName(n: string) {
 api.post('/uploads', upload.any(), async (req, res) => {
   let meta: UploadMeta
   try { meta = JSON.parse(String(req.body?.meta ?? '')) } catch { res.status(400).json({ error: 'bad_request' }); return }
-  const rubric = docGet(`rubrics/${meta.rubricId}`) as { name: string; assignment: string; totalPoints: number } | null
+  const rubric = docGet(`rubrics/${meta.rubricId}`) as (Omit<Rubric, 'id'>) | null
   if (!rubric) { res.status(400).json({ error: 'no_rubric', message: 'Pick a rubric first.' }); return }
+  const problems = trainedFormatProblems(rubric)
+  if (problems.length) { res.status(400).json({ error: 'rubric_format', message: `This rubric isn't in the format the model was trained on: ${problems[0]} Fix it under Rubrics first.` }); return }
   const files = new Map(((req.files as Express.Multer.File[]) ?? []).map(f => [f.fieldname, f]))
   const batchId = meta.batchId && /^b[A-Za-z0-9]{6,20}$/.test(meta.batchId) ? meta.batchId : newId('b')
   kvSet(`batchopen:${batchId}`, meta.final === false)

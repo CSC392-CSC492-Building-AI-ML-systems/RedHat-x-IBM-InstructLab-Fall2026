@@ -3,16 +3,18 @@ import { db, kvGet, kvSet, tx } from './db'
 import { docGet, docList, docPatch, docSet, docDelete } from './docs'
 import { broadcast } from './events'
 import { newId } from './auth'
-import {
-  buildGradingPrompt, buildRubricImportPrompt, coerceRubric, gradingSchema, matchRoster, normalizeResult, parseJsonLoose,
-  RUBRIC_SCHEMA, similarityPairs,
-} from '../src/lib/grading'
+import { buildRubricImportPrompt, coerceRubric, matchRoster, parseJsonLoose, RUBRIC_SCHEMA, similarityPairs } from '../src/lib/grading'
+import { buildTrainedUserMessage, parseTrainedReply, toCriterionResults, trainedFormatProblems, TRAINED_SYSTEM_PROMPT } from '../src/lib/trained'
 import { DEFAULT_SETTINGS } from '../src/lib/defaults'
 import type { CourseSettings, Rubric, Submission } from '../src/lib/types'
 
-/* The queue lives in SQLite. The worker inside the Fir GPU job claims tasks over HTTPS,
-   runs them on the fine-tuned model and posts results back. Nothing is graded while no
-   worker is online: files simply wait. */
+/* The queue lives in SQLite. The worker (scripts/gradeai_worker.py, started by npm run
+   model:connect) claims tasks, has the fine-tuned model on Fir grade them through the SSH
+   tunnel, and posts the replies back. Nothing is graded while no worker is online: files wait.
+
+   Grading requests use the exact format of the training data (src/lib/trained.ts): the
+   InstructLab system message, the question and rubric rendered like tools/rubrics.py, and the
+   answer under "Student Answer:". Replies are read like the team's eval/parse.py. */
 
 export function settings(): CourseSettings {
   return { ...DEFAULT_SETTINGS, ...(docGet('settings/course') ?? {}) } as CourseSettings
@@ -133,10 +135,14 @@ export interface ClaimedTask {
   id: string
   kind: 'grade' | 'rubric'
   messages: { role: 'system' | 'user'; content: string }[]
+  /** Structured output for rubric reading only. Grading uses the trained Markdown format. */
   json_schema: unknown
   max_tokens: number
   temperature: number
 }
+
+/** Max tokens for a grading reply, as in the evaluation suite (eval-prompt-v3). */
+const GRADE_MAX_TOKENS = 2048
 
 export function claim(max: number): ClaimedTask[] {
   const now = Date.now()
@@ -167,18 +173,20 @@ export function claim(max: number): ClaimedTask[] {
     const sub = docGet(`submissions/${t.ref}`) as Submission | null
     if (!sub) { db.prepare('DELETE FROM tasks WHERE id = ?').run(t.id); continue }
     const rubric = payload.rubric as Rubric
+    const problems = trainedFormatProblems(rubric)
+    if (problems.length) {
+      db.prepare('DELETE FROM tasks WHERE id = ?').run(t.id)
+      docPatch(`submissions/${t.ref}`, { status: 'error', queueState: null, error: `Its rubric isn't in the format the model was trained on: ${problems[0]} Fix the rubric, then use Regrade.`, updatedAt: Date.now() })
+      continue
+    }
     const content = String((docGet(`submissionContent/${t.ref}`) ?? {}).text ?? '')
-    const truncated = content.length > s.maxInputChars
-    const prompt = buildGradingPrompt({
-      rubric, settings: s, fileName: sub.file, text: content.slice(0, s.maxInputChars),
-      detailedFeedback: sub.options?.detailed ?? true, truncated, ocr: sub.fileKind === 'scan' || sub.fileKind === 'image',
-    })
     docPatch(`submissions/${t.ref}`, { queueState: 'grading', updatedAt: Date.now() })
     out.push({
-      id: t.id, kind: 'grade', temperature: 0,
-      max_tokens: 400 + 160 * rubric.criteria.length,
-      json_schema: gradingSchema(rubric),
-      messages: [{ role: 'system', content: s.systemPrompt }, { role: 'user', content: prompt }],
+      id: t.id, kind: 'grade', temperature: 0, max_tokens: GRADE_MAX_TOKENS, json_schema: null,
+      messages: [
+        { role: 'system', content: s.systemPrompt || TRAINED_SYSTEM_PROMPT },
+        { role: 'user', content: buildTrainedUserMessage(rubric, content.slice(0, s.maxInputChars)) },
+      ],
     })
   }
   if (rows.length) pushModelStatus()
@@ -210,19 +218,19 @@ export function complete(taskId: string, ok: boolean, text: string, error: strin
   const sub = docGet(`submissions/${subId}`) as Submission | null
   if (!sub) { db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId); return { ok: true } }
 
-  let result: ReturnType<typeof normalizeResult> | null = null
-  let failure = error
-  if (ok) {
-    try { result = normalizeResult(parseJsonLoose(text), rubric) } catch { failure = 'The model replied, but the grade could not be read.' }
-  }
+  const parsed = ok ? parseTrainedReply(text, rubric) : null
+  const failure = !ok ? error : parsed!.status === 'parse_failure' ? `The model replied, but no grade could be read from it (${parsed!.issues[0]}).` : ''
 
-  if (!result) {
+  if (failure || !parsed) {
     if (t.attempts < config.maxAttempts) {
       db.prepare(`UPDATE tasks SET status = 'queued', lease_until = NULL, error = ?, updated_at = ? WHERE id = ?`).run(failure, Date.now(), taskId)
       docPatch(`submissions/${subId}`, { queueState: 'waiting', updatedAt: Date.now() })
     } else {
       db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId)
-      docPatch(`submissions/${subId}`, { status: 'error', queueState: null, error: `${failure || 'Grading failed.'} Tried ${t.attempts} times — use Regrade to try again.`, updatedAt: Date.now() })
+      docPatch(`submissions/${subId}`, {
+        status: 'error', queueState: null, error: `${failure || 'Grading failed.'} Tried ${t.attempts} times — use Regrade to try again.`,
+        ...(ok ? { modelReply: text } : {}), updatedAt: Date.now(),
+      })
       afterGrade(sub)
     }
     pushModelStatus()
@@ -231,29 +239,34 @@ export function complete(taskId: string, ok: boolean, text: string, error: strin
 
   db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId)
   const s = settings()
-  const roster = matchRoster(s.roster, { studentId: result.studentId, name: result.studentName, fileName: sub.file })
   const content = String((docGet(`submissionContent/${subId}`) ?? {}).text ?? '')
-  const concerns = [...result.concerns]
-  if (content.length > s.maxInputChars && !concerns.some(c => /truncat/i.test(c))) concerns.push('submission truncated to fit the model')
-  const flagLow = sub.options?.flagLow ?? true
+  // The training format has no student name or number, so match the roster on the file name or a student number in the text.
+  const studentNumber = content.match(/(?<![\d.])\d{9,10}(?![\d.])/)?.[0] ?? null
+  const roster = matchRoster(s.roster, { studentId: studentNumber, name: null, fileName: sub.file })
+  const criteria = toCriterionResults(parsed)
+  const score = Math.round(criteria.reduce((a, c) => a + c.earned, 0) * 100) / 100
+  const formatIssues = parsed.issues
+  const concerns: string[] = []
+  if (content.length > s.maxInputChars) concerns.push(`the submission was cut to ${s.maxInputChars.toLocaleString()} characters to fit the model; check the rest by hand`)
+  if (sub.fileKind === 'scan' || sub.fileKind === 'image') concerns.push('the text was read from a scan by OCR; check it against the original')
   let status: Submission['status'] = 'graded'
   let flag = ''
-  if (flagLow && result.confidence < s.threshold) { status = 'review'; flag = `Low confidence (${result.confidence}%)${concerns.length ? ' — ' + concerns[0] : ''}` }
+  if (formatIssues.length) { status = 'review'; flag = `Model output needs checking: ${formatIssues.join('; ')}` }
   else if (concerns.length) { status = 'review'; flag = concerns.join('; ') }
-  else if (!s.autoApprove) { status = 'review'; flag = 'Awaiting TA sign-off (auto-approve is off)' }
+  else if (!s.autoApprove) { status = 'review'; flag = 'Awaiting TA sign-off' }
 
   const next: Submission = {
     ...sub,
-    student: roster?.name ?? (sub.student && !/^[a-z0-9_]+$/.test(sub.student) ? sub.student : result.studentName ?? sub.student),
-    studentId: roster?.studentId || result.studentId || sub.studentId,
+    student: roster?.name ?? sub.student,
+    studentId: roster?.studentId || sub.studentId || studentNumber || '',
     email: roster?.email || sub.email,
     rubricName: rubric.name,
     total: rubric.totalPoints,
-    score: result.score,
-    aiScore: result.score,
-    criteria: result.criteria,
-    summary: result.summary,
-    confidence: result.confidence,
+    score,
+    aiScore: score,
+    criteria,
+    summary: '',
+    confidence: null,
     status,
     flagReason: flag,
     similarity: null,
@@ -265,6 +278,8 @@ export function complete(taskId: string, ok: boolean, text: string, error: strin
     queueState: null,
     error: '',
     model: model ?? kvGet<WorkerInfo>('worker')?.model ?? undefined,
+    modelReply: text,
+    formatIssues,
     updatedAt: Date.now(),
   }
   const { id: _omit, ...rest } = next as Submission & { id?: string }
