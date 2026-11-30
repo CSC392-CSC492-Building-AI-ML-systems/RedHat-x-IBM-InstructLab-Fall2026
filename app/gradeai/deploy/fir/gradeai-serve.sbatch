@@ -15,11 +15,22 @@
 
 set -euo pipefail
 G="${GRADEAI_HOME:-$HOME/gradeai}"
-set -a; source "$G/gradeai.env"; set +a
+source "$G/gradeai.env"   # shell variables only: vLLM warns about unknown VLLM_* variables in its environment
 
 module load ${MODULES:-opencv/4.11 python/3.12}
 source "${VLLM_VENV:-$G/vllm_env}/bin/activate"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1   # weights come from disk only
+export PYTHONUNBUFFERED=1                          # vLLM's messages reach the log as they happen
+
+# Some Fir nodes have broken CUDA even when nvidia-smi looks fine (as jobs/generate_data.sh notes).
+# Check before spending 15+ minutes starting vLLM.
+nvidia-smi -L || true
+if ! python -c "import torch, sys; ok = torch.cuda.is_available(); print('CUDA OK:', ok, torch.cuda.get_device_name(0) if ok else ''); sys.exit(0 if ok else 1)"; then
+  NODE="${SLURMD_NODENAME:-$(hostname -s)}"
+  echo "$NODE" >> "$G/bad-nodes"   # fir-ctl.sh start keeps later jobs off this node
+  echo "ERROR: CUDA doesn't work on node $NODE (GPU not usable). Later GradeAI jobs will avoid this node."
+  exit 1
+fi
 
 # A random port and key for this job. Your laptop reads them over SSH to open the tunnel;
 # nobody without the key can use the model, even from inside the cluster.
@@ -51,6 +62,7 @@ vllm serve "$MODEL_PATH" \
   "${LORA_ARGS[@]}" \
   --host 0.0.0.0 --port "$PORT" \
   --max-model-len "${MAX_MODEL_LEN:-8192}" \
+  --max-num-seqs "${MAX_NUM_SEQS:-64}" \
   --gpu-memory-utilization "${GPU_MEMORY_UTILIZATION:-0.90}" \
   ${VLLM_EXTRA_ARGS:-} &
 VLLM_PID=$!

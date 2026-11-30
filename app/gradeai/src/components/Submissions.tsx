@@ -128,7 +128,7 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
               <table className="w-full text-sm min-w-[520px]">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                    {['Student', 'Score', 'Confidence', 'Status', 'By'].map(h => (
+                    {['Student', 'Score', 'Model reply', 'Status', 'By'].map(h => (
                       <th key={h} className="px-4 py-3 text-left mono text-[10px] uppercase tracking-widest font-normal" style={{ color: 'var(--muted-foreground)' }}>{h}</th>
                     ))}
                   </tr>
@@ -163,6 +163,10 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
                               <div className="w-12"><Bar value={s.confidence} color={confColor(s.confidence)} /></div>
                               <span className="mono text-[10px]" style={{ color: confColor(s.confidence) }}>{s.confidence}%</span>
                             </div>
+                          ) : s.modelReply !== undefined ? (
+                            s.formatIssues?.length
+                              ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title={s.formatIssues.join('; ')}>⚠ check</span>
+                              : <span className="mono text-[10px]" style={{ color: '#22c55e' }}>✓ ok</span>
                           ) : <span className="mono text-xs" style={{ color: 'var(--muted-foreground)' }}>—</span>}
                         </td>
                         <td className="px-4 py-3">

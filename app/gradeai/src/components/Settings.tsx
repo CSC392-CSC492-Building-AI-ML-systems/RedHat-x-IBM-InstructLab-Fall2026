@@ -6,6 +6,7 @@ import ModelBadge from './ModelBadge'
 import { parseCSV } from '../lib/format'
 import { readText } from '../lib/files'
 import { matchRoster } from '../lib/grading'
+import { TRAINED_SYSTEM_PROMPT } from '../lib/trained'
 import { useAssignments } from './assignments'
 import { Avatar, Button, Checkbox, Confirm, Notice, Spinner } from './ui'
 
@@ -89,9 +90,10 @@ export default function Settings() {
     const ai = submissions.filter(s => s.aiScore !== null)
     const reviewed = ai.filter(s => s.approvedBy || s.overridden)
     const overridden = ai.filter(s => s.overridden)
-    const avgConf = ai.length ? Math.round(ai.reduce((a, s) => a + (s.confidence ?? 0), 0) / ai.length) : null
+    const checked = ai.filter(s => s.modelReply !== undefined)
+    const formatOk = checked.length ? Math.round((checked.filter(s => !s.formatIssues?.length).length / checked.length) * 100) : null
     const agreement = reviewed.length ? Math.round(((reviewed.length - overridden.length) / reviewed.length) * 100) : null
-    return { ai: ai.length, avgConf, agreement, overridden: overridden.length, reviewed: reviewed.length }
+    return { ai: ai.length, formatOk, checked: checked.length, agreement, overridden: overridden.length, reviewed: reviewed.length }
   }, [submissions])
 
   const fieldsDisabled = !editable
@@ -147,9 +149,16 @@ export default function Settings() {
               Your fine-tuned model runs in a GPU job on Fir. Run <span className="mono">npm run model:connect</span> on this computer to start it and connect; until then, uploads wait in the queue.
             </div>
             <div>
-              <label htmlFor="s-system" className="mono text-[10px] uppercase tracking-widest block mb-1" style={{ color: 'var(--muted-foreground)' }}>System prompt sent with every request</label>
+              <label htmlFor="s-system" className="mono text-[10px] uppercase tracking-widest block mb-1" style={{ color: 'var(--muted-foreground)' }}>System message sent with every request</label>
               <textarea id="s-system" rows={4} value={form.systemPrompt} readOnly={fieldsDisabled} onChange={e => set('systemPrompt', e.target.value)} className="w-full px-3 py-2 text-xs leading-relaxed rounded outline-none resize-y" style={inputStyle(fieldsDisabled)} />
-              <div className="text-[11px] mt-1 leading-relaxed" style={{ color: 'var(--muted-foreground)' }}>Match the system prompt your InstructLab training data used, so the model behaves as it did in training.</div>
+              {form.systemPrompt === TRAINED_SYSTEM_PROMPT ? (
+                <div className="text-[11px] mt-1 leading-relaxed" style={{ color: 'var(--muted-foreground)' }}>This is the system message in every InstructLab training example, so the model sees what it saw in training. The rest of each request (question, rubric, student answer) is laid out exactly like the training data too.</div>
+              ) : (
+                <div className="text-[11px] mt-1 leading-relaxed flex flex-wrap items-center gap-2" style={{ color: '#b45309' }}>
+                  This differs from the system message the model was trained with, which can make its grades worse.
+                  {!fieldsDisabled && <button type="button" className="underline" onClick={() => set('systemPrompt', TRAINED_SYSTEM_PROMPT)}>Use the training one</button>}
+                </div>
+              )}
             </div>
             <div className="max-w-sm">
               <Field id="s-maxchars" label="Max submission length" value={String(form.maxInputChars)} onChange={v => set('maxInputChars', Math.max(1000, Number(v.replace(/\D/g, '')) || 0))} disabled={fieldsDisabled} suffix="characters" />
@@ -164,17 +173,12 @@ export default function Settings() {
             </div>
           </Section>
 
-          <Section title="Confidence Thresholds">
-            <div className="text-xs" style={{ color: 'var(--muted-foreground)' }}>Grades below the confidence threshold are flagged for TA review.</div>
-            <div>
-              <div className="flex justify-between mono text-[11px] mb-2" style={{ color: 'var(--muted-foreground)' }}>
-                <label htmlFor="s-threshold">Review threshold</label>
-                <span style={{ color: 'var(--foreground)' }}>{form.threshold}%</span>
-              </div>
-              <input id="s-threshold" type="range" min={50} max={95} value={form.threshold} disabled={fieldsDisabled} onChange={e => set('threshold', Number(e.target.value))} className="w-full accent-[var(--primary)]" />
+          <Section title="Review">
+            <div className="text-xs leading-relaxed" style={{ color: 'var(--muted-foreground)' }}>
+              A grade always goes to review when the model's reply doesn't check out (a criterion missing or repeated, points that don't match the level, a total that doesn't add up), when a file was cut to fit, or when it was read by OCR.
             </div>
             <div>
-              <Checkbox id="s-auto" checked={form.autoApprove} disabled={fieldsDisabled} onChange={v => set('autoApprove', v)} label="Auto-approve above threshold" />
+              <Checkbox id="s-auto" checked={form.autoApprove} disabled={fieldsDisabled} onChange={v => set('autoApprove', v)} label="Approve the other grades automatically (off: a TA signs off every grade)" />
               <Checkbox id="s-signoff" checked={form.requireSignoff} disabled={fieldsDisabled} onChange={v => set('requireSignoff', v)} label="Require TA sign-off before Crowdmark export" />
               <Checkbox id="s-plag" checked={form.plagiarism} disabled={fieldsDisabled} onChange={v => set('plagiarism', v)} label="Run plagiarism detection on each batch" />
             </div>
@@ -215,7 +219,7 @@ export default function Settings() {
                 { label: 'Model', value: model.model ?? '—' },
                 { label: 'Status', value: model.online ? `Online${model.slurmJobId ? ` · job ${model.slurmJobId}` : ''}` : 'Offline' },
                 { label: 'AI-graded submissions', value: String(stats.ai) },
-                { label: 'Avg confidence', value: stats.avgConf === null ? '—' : `${stats.avgConf}%` },
+                { label: 'Replies in trained format', value: stats.formatOk === null ? '—' : `${stats.formatOk}% of ${stats.checked}` },
                 { label: 'TA agreement', value: stats.agreement === null ? '—' : `${stats.agreement}% of ${stats.reviewed}` },
                 { label: 'Scores overridden', value: String(stats.overridden) },
               ].map(r => (

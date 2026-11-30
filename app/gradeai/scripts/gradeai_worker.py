@@ -15,7 +15,8 @@ Environment (npm run model:connect sets these; extra settings can go in .env):
   MODEL_NAME             name the model job serves
   FIR_JOB_ID, FIR_NODE, FIR_JOB_END   the Fir job (end as Unix seconds), shown in GradeAI
   WORKER_CONCURRENCY     files graded at once (default 8)
-  JSON_MODE              json_schema | guided_json | none  (default json_schema)
+  JSON_MODE              json_schema | guided_json | none  (default json_schema; used only to read rubric documents,
+                         since grades come back in the trained Markdown format)
   ENABLE_THINKING        true to let Qwen3-family models reason before answering (default false)
   STOP_BEFORE_END_SEC    stop taking new files this long before the job ends (default 600)
 """
@@ -95,7 +96,7 @@ def status_body():
     return {"model": MODEL, "slurmJobId": JOB_ID, "node": NODE, "endsAt": END_AT, "version": VERSION}
 
 
-def wait_for_vllm(limit_sec=1800):
+def wait_for_vllm(limit_sec=3600):
     log("waiting for the model to finish loading on Fir (a few minutes after the job starts)…")
     t0 = time.time()
     while time.time() - t0 < limit_sec and not stopping.is_set():
@@ -210,7 +211,8 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: stopping.set())
     log(f"GradeAI worker {VERSION} · job {JOB_ID} on {NODE} · model {MODEL} · server {SERVER}")
     if not wait_for_vllm():
-        log("the model did not answer within 30 minutes; check it with: npm run model:log")
+        if not stopping.is_set():
+            log("the model did not answer within an hour; check it with: npm run model:log")
         sys.exit(1)
     try:
         server("heartbeat", status_body())

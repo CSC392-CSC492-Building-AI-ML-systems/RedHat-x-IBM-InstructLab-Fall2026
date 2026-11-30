@@ -22,7 +22,9 @@ AI-assisted grading for CSC236. GradeAI runs on your computer at `http://localho
 |---|---|
 | `src/` | React + TypeScript frontend (the design from the Figma prototype) |
 | `server/` | Node server: sign-in, API, live updates, uploads, grading queue, OCR |
-| `src/lib/grading.ts` | The grading prompt, JSON schema, score normalisation, roster matching, plagiarism check |
+| `src/lib/trained.ts` | The training format: system message, question + rubric layout, reply reader (ported from `eval/prompt.py` and `eval/parse.py`) |
+| `src/lib/grading.ts` | Reading rubric documents, roster matching, plagiarism check |
+| `scripts/test_trained.py` | Checks `trained.ts` against your repo's `eval/` code and `data/rubrics/` (`npm run test:trained`) |
 | `scripts/fir.sh` | Runs the model on Fir from your computer (`npm run model:…`) |
 | `scripts/gradeai_worker.py` | Worker that connects GradeAI to the model |
 | `scripts/setup.mjs` | One-time setup of `.env` (`npm run setup`) |
@@ -38,7 +40,7 @@ rsync -a --delete deploy/fir/ <you>@fir.alliancecan.ca:gradeai-setup/
 ssh <you>@fir.alliancecan.ca 'bash -l gradeai-setup/setup-fir.sh'
 ```
 
-This puts `gradeai-serve.sbatch`, `fir-ctl.sh` and the merge files in `~/gradeai` on Fir, and creates `~/gradeai/gradeai.env`. That file is already set for your project: `models/merged-v2clean`, the `env/model/.venv` vLLM environment (with modules `opencv/4.13 python/3.13 cuda/13.2`), a 16,384-token context and `--language-model-only`. Edit it on Fir if anything changes. Run the same two commands again whenever you update GradeAI. (Use `rsync` as shown, not `scp -r`: when `gradeai-setup` already exists, `scp -r` puts the new files in `gradeai-setup/fir/` and leaves the old ones in place.)
+This puts `gradeai-serve.sbatch`, `fir-ctl.sh` and the merge files in `~/gradeai` on Fir, and creates `~/gradeai/gradeai.env`. That file is already set for your project: `models/merged-v2clean`, the `env/model/.venv` vLLM environment (with modules `opencv/4.13 python/3.13 cuda/13.2`) and a 16,384-token context. Edit it on Fir if anything changes. Run the same two commands again whenever you update GradeAI. (Use `rsync` as shown, not `scp -r`: when `gradeai-setup` already exists, `scp -r` puts the new files in `gradeai-setup/fir/` and leaves the old ones in place.)
 
 **b. Merge the adapter into the base model.** vLLM's live LoRA support doesn't reliably cover the linear-attention layers your Qwen3.8 adapter trained, so GradeAI serves a merged copy instead. On Fir:
 
@@ -47,7 +49,7 @@ M=/project/def-engine14/RedHat-x-IBM-InstructLab-Fall2026/models
 sbatch ~/gradeai/merge-lora.sbatch $M/Qwen3.8-27B $M/adapters/stage2_v2clean_2026-11-15 $M/merged-v2clean
 ```
 
-It uses `env/train/.venv` and prints how many LoRA layers carry trained weights. To merge another adapter, change the last two paths and point `MODEL_PATH` in `~/gradeai/gradeai.env` at the new folder.
+Submit it from your home folder (Slurm writes the log, `gradeai-merge-<job>.out`, where you submit from). It copies the base model's files and adds the adapter (`lora_alpha / r × B·A`) to exactly the weights it trained, so the merged model keeps the base model's weight names and file layout, which vLLM loads. It prints how many LoRA layers carry trained weights. It needs only NumPy and takes about as long as copying 52 GB. (Don't use `transformers`' `merge_and_unload` + `save_pretrained` for this model: with `transformers` 5.5 it saved the weights as `model.language_model.language_model.language_model.…` and dropped the `mtp.*` tensors, which vLLM rejects.) To merge another adapter, change the last two paths and point `MODEL_PATH` in `~/gradeai/gradeai.env` at the new folder.
 
 The model job asks for one H100, 8 CPUs and 128 GB of memory on `def-engine14`. To change that, edit the top of `~/gradeai/gradeai-serve.sbatch`.
 
@@ -69,7 +71,7 @@ npm start                  # terminal 1: GradeAI at http://localhost:8080
 npm run model:connect      # terminal 2: start the model on Fir and connect it. Leave it open.
 ```
 
-The first time you open `http://localhost:8080`, GradeAI asks you to **create the administrator account**. It starts with the CSC236 settings and the two Assignment 2 rubrics from the prototype.
+The first time you open `http://localhost:8080`, GradeAI asks you to **create the administrator account**. It starts with the CSC236 settings and two of your training rubrics (`loop_invariant_sum_list` and `psi_divisible_by_6`); upload the rest of `data/rubrics/` under **Rubrics**.
 
 `npm run model:connect` signs in to Fir (approve the MFA prompt), offers to start a model job if none is running (`MODEL_HOURS` in `.env`, default 4 hours), and then waits:
 
@@ -106,20 +108,26 @@ GEMINI_API_KEY=your-key
 
 **Data handling.** With `GEMINI_API_KEY` set, every scanned or photographed submission is **sent to Google's servers**, including any student names or ID numbers on the page. Typed PDFs and text files are not sent. Tesseract keeps everything on this computer. Check that your course and institution allow this before you use Gemini on real student work. Google's data-use terms depend on your API plan. To stop sending files, remove the key and restart GradeAI.
 
-## Match your fine-tuning format
+## How GradeAI talks to the model
 
-The model only behaves as trained if the request looks like its training data. Check these against your InstructLab generated data:
+GradeAI asks the model exactly the way its training data did, and reads the reply the way the team's evaluation suite does (`src/lib/trained.ts`):
 
-| Setting | Where | Default |
-|---|---|---|
-| System prompt | **Settings → AI Grading Model** | "You are GradeAI, a careful teaching assistant for CSC236…" |
-| Grading instructions + rubric layout | `buildGradingPrompt()` in `src/lib/grading.ts` | Rubric criteria and levels, then the submission in `<submission>` tags |
-| Output format | `gradingSchema()` in `src/lib/grading.ts` | JSON with per-criterion `earned`, `note`, plus `summary`, `confidence`, `concerns` |
-| Structured output | `JSON_MODE` in `.env` | `json_schema` (vLLM forces valid JSON); `guided_json` for older vLLM, `none` to turn off |
-| Thinking | `ENABLE_THINKING` in `.env` | `false`: Qwen answers with the JSON directly |
-| Max submission length | **Settings → AI Grading Model** | 16,000 characters. Longer files are cut and flagged for review |
+- **System message:** the InstructLab one from every training example (**Settings → AI Grading Model** warns if it's changed).
+- **User message:** `Grade the student answer against the question and rubric below…`, then `Question:`, then `Rubric (Total N pts):` with `C1`…`Cn` and their `full` / `partial` / `minimal` / `none` levels, then `General rules:`, then `Student Answer:` and the answer. This is the same text as `tools/rubrics.py`, wrapped at 94 characters, and was checked against a real line of `stage2_v2clean_2026-11-15/train.jsonl`. Unlike `eval/prompt.py`, GradeAI adds no output-format block, because the training prompts have none.
+- **Decoding:** temperature 0, at most 2,048 tokens, thinking off, no JSON mode.
+- **Reply:** `**Grade:** x / N`, one `- C1 Name: level (points/max). reason` line per criterion, and `Total:`. Points come from each level in the rubric. Like `eval/parse.py`, a criterion that is missing, repeated, at an unknown level or with the wrong points is never counted as 0: the file goes to review with the reason, and a TA picks the level. The model's exact reply is kept under **Model reply** in the review window.
 
-GradeAI tolerates replies wrapped in code fences or a sentence, clamps scores to each criterion's maximum, and flags missing criteria for review. **Settings → Model Info → TA agreement** tracks how often reviewers keep the model's score.
+**Rubrics** must be in the training format: one question, criteria with the four levels (full = the criterion's maximum, none = 0, points going down in between), and general rules. Upload your `data/rubrics/*.yaml` files under **Rubrics** (several at once), or write one in the editor. A rubric that isn't in this format can't be used for grading, and the editor says what's missing. **Show what the model sees** prints the exact prompt.
+
+To check GradeAI against your repository after either side changes:
+
+```bash
+npm run test:trained -- /path/to/RedHat-x-IBM-InstructLab-Fall2026
+```
+
+It compares the rendering with `eval/prompt.py`, the reply reader with `eval/parse.py` and the YAML reader with PyYAML (if installed) for every rubric in `data/rubrics/`.
+
+**Review:** a grade goes to review when the reply doesn't check out, when the file was cut to fit (**Max submission length**, 16,000 characters by default) or read by OCR. With **Approve the other grades automatically** off (the default), every grade waits for a TA. The model gives no confidence score; that comes with the planned self-consistency rule.
 
 ## Accounts and roles
 
@@ -146,7 +154,7 @@ cp -R data ~/gradeai-backup-$(date +%F)
 ## Try it without Fir
 
 ```bash
-npm run mock-model                                  # terminal 2: a fake model that makes up grades
+npm run mock-model                                  # terminal 2: a fake model that answers in the trained format
 set -a; source .env; set +a                         # terminal 3:
 GRADEAI_URL=http://127.0.0.1:8080 GRADEAI_WORKER_TOKEN=$WORKER_TOKEN \
   VLLM_URL=http://127.0.0.1:8001/v1 VLLM_API_KEY=local-key MODEL_NAME=mock python3 scripts/gradeai_worker.py
@@ -161,18 +169,23 @@ GRADEAI_URL=http://127.0.0.1:8080 GRADEAI_WORKER_TOKEN=$WORKER_TOKEN \
 | `model:connect` says "Couldn't ask Fir about the model job" | Run the Fir setup (step 1a). Check `FIR_USER` in `.env` |
 | It waits for a GPU for a long time | Fir is busy. Shorter jobs start sooner: set `MODEL_HOURS=2` in `.env`. Files wait in GradeAI meanwhile |
 | "The model job ended before it was ready" | `npm run model:log`. Usually `MODEL_PATH` is wrong or not merged yet, or `MAX_MODEL_LEN` is above the model's limit |
+| The log says "CUDA doesn't work on node …", or vLLM fails with "No CUDA GPUs are available" | The job got a Fir node whose GPU can't be used. Nothing to fix on your side: `model:connect` starts a new job by itself (up to 3 times), and later jobs skip that node (`~/gradeai/bad-nodes` on Fir). If it keeps happening, tell support@tech.alliancecan.ca which nodes |
+| vLLM fails with "max_num_seqs (…) exceeds available Mamba cache blocks" | Lower `MAX_NUM_SEQS` in `~/gradeai/gradeai.env` on Fir (default 64) below the number in the message |
+| vLLM fails with "Following weights were not initialized from checkpoint" | The merged model's weight names don't match the base model's. Merge again with `merge-lora.sbatch` (step 1b) into an empty folder |
 | "GradeAI refused the worker" | You ran `npm run setup` after starting GradeAI. Restart `npm start` |
 | "Couldn't open the tunnel on port 18000" | Another program uses that port: set `MODEL_TUNNEL_PORT=18001` in `.env` |
 | Merge fails with `FileNotFoundError` for `adapter_model.safetensors` | The adapter's files are readable only by their owner. They need to run `setfacl -R -m g:def-engine14:rX <adapter folder>` |
 | The model replies with `!!!!` or nonsense | You're serving an unmerged adapter (`LORA_PATH`). Merge it (step 1b) |
 | Files fail with "too long for the model's context window" | Lower **Max submission length** in Settings, or raise `MAX_MODEL_LEN` on Fir |
-| "structured output refused" in the worker output | Older vLLM: set `JSON_MODE=guided_json` in `.env` |
+| A grade says "Model output needs checking" | Open it and look at **Model reply**: the model left out a criterion, used the wrong points or added up wrong. Pick the levels by hand |
+| "Its rubric isn't in the format the model was trained on" | Open the rubric under **Rubrics**; the editor lists what's missing (usually the question, or a level description) |
+| Reading a PDF/Word rubric fails with "structured output refused" | Older vLLM: set `JSON_MODE=guided_json` in `.env`. Or upload the rubric as `.yaml` |
 | Scans fail | `brew install tesseract poppler`, then restart GradeAI |
 | Scans fail with a Gemini error | The error is on the submission. An invalid key: fix `GEMINI_API_KEY` and restart. Rate limit or timeout: wait, then **Regrade**. Blocked by safety filters: grade it by hand |
 | Someone forgot their password | **Settings → Team → Reset password** gives a new sign-in link |
 
 ## Configuration reference
 
-This computer (`.env`): `FIR_USER`, `WORKER_TOKEN`, `FIR_HOST` (fir.alliancecan.ca), `PORT` (8080), `MODEL_HOURS` (4), `MODEL_TUNNEL_PORT` (18000), `WORKER_CONCURRENCY` (8), `JSON_MODE` (json_schema), `ENABLE_THINKING` (false), `DATA_DIR` (./data), `MAX_UPLOAD_MB` (25), `SESSION_DAYS` (14), `WORKER_TIMEOUT_SEC` (90), `TASK_LEASE_SEC` (600), `TASK_MAX_ATTEMPTS` (3), `GEMINI_API_KEY` (unset: Tesseract), `GEMINI_OCR_MODEL` (gemini-flash-latest), `GEMINI_OCR_TIMEOUT_MS` (60000), `GEMINI_OCR_MAX_RETRIES` (3).
+This computer (`.env`): `FIR_USER`, `WORKER_TOKEN`, `FIR_HOST` (fir.alliancecan.ca), `PORT` (8080), `MODEL_HOURS` (4), `MODEL_TUNNEL_PORT` (18000), `WORKER_CONCURRENCY` (8), `JSON_MODE` (json_schema, for reading rubric documents only), `ENABLE_THINKING` (false), `DATA_DIR` (./data), `MAX_UPLOAD_MB` (25), `SESSION_DAYS` (14), `WORKER_TIMEOUT_SEC` (90), `TASK_LEASE_SEC` (600), `TASK_MAX_ATTEMPTS` (3), `GEMINI_API_KEY` (unset: Tesseract), `GEMINI_OCR_MODEL` (gemini-flash-latest), `GEMINI_OCR_TIMEOUT_MS` (60000), `GEMINI_OCR_MAX_RETRIES` (3).
 
-Fir (`~/gradeai/gradeai.env`): `MODEL_PATH`, `LORA_PATH`, `VLLM_VENV`, `MODULES`, `MODEL_NAME`, `MAX_MODEL_LEN`, `GPU_MEMORY_UTILIZATION`, `VLLM_EXTRA_ARGS`.
+Fir (`~/gradeai/gradeai.env`): `MODEL_PATH`, `LORA_PATH`, `VLLM_VENV`, `MODULES`, `MODEL_NAME`, `MAX_MODEL_LEN`, `GPU_MEMORY_UTILIZATION`, `MAX_NUM_SEQS` (64), `VLLM_EXTRA_ARGS`.

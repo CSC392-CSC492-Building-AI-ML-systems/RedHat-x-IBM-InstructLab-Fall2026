@@ -8,6 +8,8 @@ export interface Level {
 }
 
 export interface Criterion {
+  /** C1, C2, … as in the training rubrics. Defaults to the criterion's position. */
+  id?: string
   name: string
   points: number
   description: string
@@ -23,6 +25,11 @@ export interface Rubric {
   updatedAt: number
   totalPoints: number
   criteria: Criterion[]
+  /** The question students answer. The model sees it above the rubric, as in training. */
+  question?: string
+  /** Numbered "General rules" under the rubric, as in data/rubrics/*.yaml. */
+  generalRules?: string[]
+  /** Notes for TAs. Not sent to the model: the training prompts have no place for them. */
   instructions?: string
 }
 
@@ -72,6 +79,10 @@ export interface Submission {
   options?: { flagLow: boolean; detailed: boolean; plagiarism: boolean }
   storedFile?: string
   model?: string
+  /** The model's reply exactly as received. */
+  modelReply?: string
+  /** Problems found in the reply's format (missing criterion, wrong points, total that doesn't add up). */
+  formatIssues?: string[]
 }
 
 export interface RosterEntry {

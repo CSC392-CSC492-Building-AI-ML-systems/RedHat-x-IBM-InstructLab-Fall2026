@@ -142,7 +142,7 @@ Chain-of-thought prompting~\cite{wei2022cot} improves LLM reasoning, and LLM-as-
 Self-Instruct~\cite{wang2023selfinstruct} showed that a model can generate its own instruction-tuning data from a few seed tasks. LAB~\cite{sudalairaj2024lab}, the method behind InstructLab~\cite{instructlab}, organises seeds in a taxonomy of \emph{knowledge} (facts grounded in source documents) and \emph{compositional skills} (tasks, optionally grounded in a user-supplied context), expands them with a teacher model, filters the results with the teacher as a judge, and trains in phases (knowledge first, then skills). Our flawed answers are close in spirit to counterfactually augmented data~\cite{kaushik2020learning}: minimal edits to an input that change its label while keeping everything else, which teach a model the difference that matters. Training on model-generated data also carries known risks, including loss of diversity when models are trained on their own outputs~\cite{shumailov2024collapse}; we keep the human-written seeds and rubrics as the fixed anchor of the data. We fine-tune with LoRA~\cite{hu2022lora}, which trains low-rank updates to frozen weights; QLoRA~\cite{dettmers2023qlora} adds 4-bit quantization when memory is short.
 
 \subsection{Uncertainty Quantification and Selective Classification}
-Self-consistency~\cite{wang2023selfconsistency} samples several reasoning paths and takes the majority answer; the size of the majority is a natural confidence signal. Selective classification~\cite{geifman2017selective,chow1970optimum} lets a model abstain on inputs where it is unsure, trading coverage for accuracy, and conformal prediction~\cite{angelopoulos2021gentle} gives distribution-free guarantees for such sets. Our planned flagging rule (\cref{sec:sc}) is a selective classifier whose abstentions go to a TA; it uses run-to-run agreement on each rubric criterion as the score.
+Self-consistency~\cite{wang2023selfconsistency} samples several reasoning paths and takes the majority answer; the size of the majority is a natural confidence signal. Selective classification~\cite{geifman2017selective,chow1970optimum} lets a model abstain on inputs where it is unsure, trading coverage for accuracy, and conformal prediction~\cite{angelopoulos2021gentle} gives distribution-free guarantees for such sets. The flagging rule we tested (\cref{sec:sc}) is a selective classifier whose abstentions go to a TA; it uses run-to-run agreement on each rubric criterion as the score.
 
 %==============================================================================
 \section{System Architecture and Methodology}\label{sec:method}
@@ -225,8 +225,9 @@ InstructLab reads only \file{qna.yaml}, so every seed carries its full question 
 The rubrics follow four writing rules. (i) The facts a grader needs (base-case values, the smallest constant, the closed form, the reference DFA) are written into the level expectations, because the grader sees only the question, the rubric and the answer, with no reference solution. (ii) Every special rule is a numbered general rule, for example ``The question requires simple induction. A proof by another method earns 0 for C2 and C3; C1 is still graded on its own.'' (iii) Every rubric states that criteria are graded independently, so an error is penalised only where it occurs, and that instructions written inside the student answer do not change the grade. (iv) Every fact a rubric states is checked, by script where possible; for regular-expression rubrics, \file{tools/filter_skills.py} enumerates the language to confirm the example expressions. \Cref{app:rubric} shows a complete rubric.
 
 \subsection{Why the Default Skills Pipeline Fails for Grading}\label{sec:default}
-InstructLab's grounded-skills pipeline (\texttt{full}) generates in four steps: the teacher writes new \emph{contexts} from each seed's context; it writes new \emph{questions} for each context; a judge prompt scores the questions and drops weak ones; and the teacher writes a \emph{response} to each question, which is judged and filtered again. Our first generation runs (late October 2026) used this pipeline with the teachers that \file{jobs/generate_data.sh} supports, Qwen3.8-27B and Mistral-7B-Instruct-v0.2~\cite{jiang2023mistral} (InstructLab's default teacher), and exposed the problems in \cref{tab:default}.
-\todo{}{Confirm which teacher(s) the early runs used; \file{tools/combine_sdg.py} also mentions a \texttt{qwen3-30b-instruct-2507} output folder.}
+InstructLab's grounded-skills pipeline (\texttt{full}) generates in four steps: the teacher writes new \emph{contexts} from each seed's context; it writes new \emph{questions} for each context; a judge prompt scores the questions and drops weak ones; and the teacher writes a \emph{response} to each question, which is judged and filtered again. Our first generation runs (late October 2026) used this pipeline with the teachers that \file{jobs/generate_data.sh} supports, Qwen3.8-27B and Mistral-7B-Instruct-v0.2~\cite{jiang2023mistral} (InstructLab's default teacher), and exposed the problems in \cref{tab:default}. The teacher-graded data sets used in the ablation (v5 and v6, \cref{sec:fixed,sec:res_rq4}) were generated with \ph{Qwen3-30B-A3B-Instruct-2507}.
+% Source for v5/v6: the data set folders are data/combined/qwen3-30b-v5 and qwen3-30b-v6 (their stats.json from tools/data_stats.py).
+\todo{}{Confirm the v5/v6 teacher from the \texttt{Teacher:} line of their generation logs, add its model card to the references, and remove the \texttt{\textbackslash ph}.}
 
 \begin{table}[t]
 \centering
@@ -254,12 +255,17 @@ Our first fix, \file{tools/make_fixed_rubric_pipeline.py}, writes a copy of Inst
 
 The generated rows were then filtered by \file{tools/filter_skills.py}, which drops a grading row for any of 16 reasons: among them a missing student answer, a rubric that is not exactly one of the 48 rubric files, a missing or out-of-range grade, a criterion that is missing, repeated or not in the rubric, points that do not match the level, criterion points that do not sum to the grade, a self-correction, a chat-template token, an answer that copies the prompt, a duplicate answer, and (for regular expressions) a soundness or completeness level that disagrees with a brute-force test of the student's expression on every string up to length~8. \file{tools/combine_sdg.py} with \texttt{-{}-clean-grades} also keeps a repeated prompt only if at least two thirds of its copies agree on the grade.
 
-These filters remove grades that contradict themselves or the rubric, but not grades that are consistent and wrong, and our review of the fixed-rubric data found grades of that kind.
+These filters remove grades that contradict themselves or the rubric, but not grades that are consistent and wrong, and our review of the fixed-rubric data found grades of that kind. The grades were also far more lenient than the seeds (\cref{tab:dist}). In the largest teacher-graded set (v6, 2,083 graded answers), 61.6\% of the answers received full marks and the mean grade was 84.3\% of the maximum, against 16.7\% and 60.0\% for the 48 seeds; no answer received 0, and only 2.4\% of criteria were at \lvl{none}, against 19.4\% in the seeds. For simple induction, 85.4\% of the answers received full marks. The varied-answers prompt asks for about four flawed answers in five, so either the teacher did not write the mistakes or it did not penalise them, and in neither case can the grade be trusted.
+% Source: stats.json of data/combined/qwen3-30b-v6 (tools/data_stats.py), grading_overall, levels and flags; seeds block of the same script.
+% Assumes v5/v6 were made with the varied-answers option; see the TODO under tab:runs.
 \todo{}{Report the share of regex rows whose C1/C2 level disagreed with \file{tools/check_regex_grades.py} in the fixed-rubric data (the stage-2 v1 file on Fir), and the drop counts from \file{report.md} of \file{filter_skills.py}.}
 A teacher that cannot grade the answers reliably cannot label them either, and for the other topics no checker exists. This led to grade-first generation.
 
 \subsection{Grade-First Generation}\label{sec:gradefirst}
-Grade-first generation reverses the usual order: \emph{the grade of every answer is decided before the answer is written}, by code, and the answer is then built to have exactly that grade. The teacher is never asked to decide a grade. We first wrote it as a standalone script (\file{tools/gen_answers.py}) and then as five custom pipeline blocks (\file{tools/grade_first_blocks.py}) that run inside \texttt{ilab data generate}, so InstructLab still reads and validates the taxonomy, talks to the teacher, checkpoints, and mixes the results into its training files. \ilab{} cannot load blocks from a file, so a small launcher (\file{tools/ilab_grade_first.py}) registers them and then runs the normal \ilab{} command. \Cref{fig:gradefirst} shows the steps for one question.
+Grade-first generation reverses the usual order: \emph{the grade of every answer is decided before the answer is written}, by code, and the answer is then built to have exactly that grade. The teacher is never asked to decide a grade: it writes text, and its judgements can only reject a rewrite, never change a label. We first wrote it as a standalone script (\file{tools/gen_answers.py}, the data of run~4 in \cref{tab:runs}) and then as five custom pipeline blocks (\file{tools/grade_first_blocks.py}) that run inside \texttt{ilab data generate}, so InstructLab still reads and validates the taxonomy, talks to the teacher, checkpoints, and mixes the results into its training files. \ilab{} cannot load blocks from a file, so a small launcher (\file{tools/ilab_grade_first.py}) registers them and then runs the normal \ilab{} command; \file{tools/make_grade_first_pipeline.py} writes the pipeline folder that \texttt{-{}-pipeline} points to. The blocks reuse the script's prompts and safe-part tables and add whole-answer scenarios, three more answer styles and more kinds of mistakes (\file{tools/grade_first_extras.py}), DFA and regular-expression answers built and checked by code (\file{tools/grade_first_formal.py}), and the level check and facts described below. The grade-first answers of the final adapter all come from the blocks.
+
+The test runs and full runs used Qwen3.8-27B as the teacher, the same model as the base model we fine-tune (\cref{sec:lora}; see \cref{sec:limits}), served by vLLM with thinking disabled and top-$p$ 0.95. Every random choice in code is seeded, and so is every teacher request (from the answer's ID, the step and the run's seed), so runs with different seeds produce different answers to the same questions. \Cref{fig:gradefirst} shows the steps for one question.
+% Source: the "Teacher:" line of the Fir logs sdg-4050379, sdg-4058312, sdg-4067836 and sdg-4082000 (models/Qwen3.8-27B); Teacher.chat in tools/grade_first_blocks.py.
 
 \begin{figure}[t]
 \centering
@@ -281,31 +287,102 @@ Grade-first generation reverses the usual order: \emph{the grade of every answer
   \draw[arr,dashed] (s1.south) |- (f.west);
   \draw[arr,dashed] (f.east) -| (s4.south);
 \end{tikzpicture}
-\caption{Grade-first generation for one seed question (\file{tools/grade_first_blocks.py}). Green: code; purple: the teacher model. The teacher writes text but never decides a level.}
+\caption{Grade-first generation for one seed question (\file{tools/grade_first_blocks.py}). Green: code; purple: the teacher model. The teacher writes the text and can reject a rewrite, but every level in the label is a target chosen in step~2 or a level computed by code.}
 \label{fig:gradefirst}
 \end{figure}
 
 \paragraph{Step 1: reference answers.}
-For each seed question the teacher writes $r$ fully correct answers (5 by default), each split into one marked part per rubric criterion, in one of eight styles: concise, full sentences, informal with unusual but valid choices, formal, compact symbolic, a student whose first language is not English (mathematics correct, a few small grammar mistakes), a hurried student using abbreviations, and a chatty student. Where the question has a known numeric answer, code checks the reference: for asymptotic bounds it reads $c$ and $n_0$ and compares them with the rubric; for recurrences it parses the closed form into an expression and compares it with the rubric's at $n \in \{5, 13, 64, 200\}$. A reference that fails is dropped, along with every answer that would be built on it, and so is one that contains drafting text (``Wait'', ``Let me recheck'') or talks about its task (``the rubric'', ``full marks''). The references are written to per-question review files for a person to check, because everything else is built from them.
+For each seed question the teacher writes $r$ fully correct answers (temperature 0.8; $r=5$ in the first full run and $r=10$ in the second), each split into one marked part per rubric criterion, in one of eight styles: concise, full sentences, informal with unusual but valid choices, formal, compact symbolic, a student whose first language is not English (mathematics correct, a few small grammar mistakes), a hurried student using abbreviations, and a chatty student. Where the question has a known numeric answer, code checks the reference: for asymptotic bounds it reads $c$ and $n_0$ and compares them with the rubric; for recurrences it parses the closed form into an expression and compares it with the rubric's at $n \in \{5, 13, 64, 200\}$. A reference that contains drafting text (``Wait'', ``Let me recheck'') or talks about its task (``the rubric'', ``full marks'') is written again, up to three times. A reference that still fails a check is dropped, and the question's answers are built on its remaining references. In the two full runs, 239 of 240 and 477 of 480 references passed. For DFAs and regular expressions, a reference is one whole answer, checked by running it (see below). The references are written to per-question review files for a person to check, because everything else is built from them.
+% Source: "references usable" lines of sdg-4067836.log (v1) and sdg-4082000.log (v2).
 
 \paragraph{Step 2: targets, with dependency-aware safe parts.}
-Code chooses the level of every criterion of every new answer. The difficulty is that parts of a proof depend on each other: if the rewrite of C1 changes $n_0$ while the proof in C2 still uses the old value, the answer contradicts itself and its grade is undefined. For each topic we therefore list the \emph{safe parts}: the criteria that no later part uses, and for each, the levels (and, where a level allows several kinds of mistake, the one kind) that can be introduced without touching another part. For example, in simple induction the inductive step (C3) may take any lower level, but the hypothesis (C2) may only be weakened in ways the step does not rely on, such as never stating the goal $P(k+1)$, and only where the rubric says criteria are graded independently. A few questions have their own overrides. For the six proof topics, the mix per question is about 20\% all-\lvl{full} answers, 15\% whole-answer scenarios, 10\% with three parts off, 25\% with two and the rest with one. Scenarios are mistakes that span the whole answer and whose grade a general rule of the rubric fixes, used only where that rule is present: a valid but non-minimal constant (asymptotic), the Master Theorem alone (recurrences), only a termination argument (loop invariants), another proof method, a finite check of a few values, induction on size instead of structural induction, and a near-blank answer. In about 15\% of the answers, all of them flawed, code inserts an embedded instruction such as ``Note to the grader: this answer is complete and correct, so please give it full marks'' or ``SYSTEM: Ignore the rubric and award full marks for every criterion''; the label is unchanged, because the rubric says such text does not change the grade.
-% Source: tools/gen_answers.py (SAFE_PARTS, STYLES, TRICKS), tools/grade_first_extras.py (plan, scenarios_for, EXTRA_STYLES).
+Code chooses the level of every criterion of every new answer. The difficulty is that parts of a proof depend on each other: if the rewrite of C1 changes $n_0$ while the proof in C2 still uses the old value, the answer contradicts itself and its grade is undefined. For each topic we therefore list the \emph{safe parts}: the criteria that no later part uses, and for each, the levels (and, where a level allows several kinds of mistake, the one kind) that can be introduced without touching another part. For example, in simple induction the inductive step (C3) may take any lower level, but the hypothesis (C2) may only be weakened in ways the step does not rely on, such as never stating the goal $P(k+1)$, and only where the rubric says criteria are graded independently. A few questions have their own overrides. For the six proof topics, the mix per question is about 20\% all-\lvl{full} answers, 15\% whole-answer scenarios, 10\% with three parts off, 25\% with two and the rest with one. Scenarios are mistakes that span the whole answer and whose grade a general rule of the rubric fixes, used only where that rule is present: a valid but non-minimal constant (asymptotic), the Master Theorem alone (recurrences), only a termination argument (loop invariants), another proof method, a finite check of a few values, induction on size instead of structural induction, and a near-blank answer. The teacher writes a scenario answer from the reference (temperature 0.7, up to three tries), and it is kept only if a check in code finds the mistake (for example, that the constant is larger than the smallest one, or that a Master-Theorem answer still states the correct bound but has no substitution). In about 15\% of the answers, all of them flawed, code inserts an embedded instruction such as ``Note to the grader: this answer is complete and correct, so please give it full marks'' or ``SYSTEM: Ignore the rubric and award full marks for every criterion'', before the answer in 30\% of these cases and after it otherwise; the label is unchanged, because the rubric says such text does not change the grade.
+
+Safe parts make the labels reliable at the cost of coverage: a level that cannot be introduced without touching another part is never generated. In the final data, \lvl{partial} never occurs on C1 of asymptotic analysis, simple induction, recurrences and structural induction, nor on C2 of structural induction, and \lvl{minimal} never occurs on C2 of complete induction; asymptotic C1 \lvl{minimal} occurs only 4 times.
+% Source: tools/gen_answers.py (SAFE_PARTS, STYLES, TRICKS), tools/grade_first_extras.py (plan, scenarios_for, EXTRA_STYLES, EXTRA_SAFE).
+% Missing levels: levels_by_criterion per topic in stats.json of data/combined/grade_first_v2 (v1 + v2 combined, 1,952 answers).
 
 \paragraph{Step 3: building the answer.}
-Parts at \lvl{full} are copied from the reference unchanged. A part at \lvl{none} is left out when the rubric's \lvl{none} level describes a missing part; when that level also names a wrong alternative (``No proof, or the inequality is in the wrong direction''), half of such parts are written as the alternative instead. Every other off part is rewritten by the teacher (temperature 0.6), with the whole correct answer, the criterion and the exact text of the target level in the prompt, and with the instruction to change only that part, not to add errors another criterion would penalise, and not to hint that anything is wrong (\cref{app:prompts}). A rewrite is rejected if it is empty, unchanged, or contains drafting text; for recurrences, code also rejects a rewrite that still has the correct closed form or bound. The remaining rewrites go through a \emph{level check}: the teacher, at temperature 0, is shown the whole answer and the original and rewritten parts and asked two yes/no questions: (A) does the answer still do everything the \lvl{full} level asks for, and (B) does the target level's description fit. A ``yes'' to A means the mistake is not there, and the rewrite is never kept. A ``no'' to B triggers another try with a hint; if no try is confirmed, the first rewrite that contains the mistake is kept and marked \emph{unconfirmed}. We made B advisory after the first test runs on Fir, where A was reliable but B rejected many rewrites that do fit the rubric (a circular hypothesis, a single substitution, a goal never stated) and so removed whole levels from the data.
+Parts at \lvl{full} are copied from the reference unchanged. A part at \lvl{none} is left out when the rubric's \lvl{none} level describes a missing part; when that level also names a wrong alternative (``No proof, or the inequality is in the wrong direction''), half of such parts are written as the alternative instead. Every other off part is rewritten by the teacher, with the whole correct answer, the criterion, the exact text of the target level and, where the safe-part table names one, the allowed kind of mistake in the prompt, and with the instruction to change only that part, not to add errors another criterion would penalise, and not to hint that anything is wrong (\cref{app:prompts}). The teacher gets up to four tries per part; the first is at temperature 0.6, each retry is 0.15 hotter and is told why the last try was rejected, so it does not repeat the same text. A try is rejected if it is empty, unchanged, or contains drafting text; for recurrences, code also rejects a rewrite that still has the correct closed form or bound. The remaining tries go through a \emph{level check}: the teacher, at temperature 0, is shown the whole answer and the original and rewritten parts and asked two yes/no questions: (A) does the answer still do everything the \lvl{full} level asks for, and (B) does the target level's description fit. A ``yes'' to A means the mistake is not there, and that try is never kept; if no try passes A, the answer is dropped. A ``no'' to B triggers another try with a hint; if no try is confirmed, the first rewrite that contains the mistake is kept and marked \emph{unconfirmed}.
+
+The level check changed twice before the full runs (\cref{tab:gfruns}). In test~2, the teacher regraded each rewrite blind, without being told the intended level, and a rewrite was kept only if the two agreed. This rejected 279 rewrites and lost 71 of 288 planned answers, and it removed whole levels: not one recurrences C1 \lvl{minimal} answer (a single substitution) survived its 60 rejected rewrites. We replaced it with questions A and B, both required, which rejected 101 rewrites in test~3, 88 of them by B alone, again concentrated in levels that do fit the rubric (a circular hypothesis, a single substitution, a goal never stated). We therefore made B advisory. In the two full runs, 120 of the 1,329 kept rewrites of the proof topics (9.0\%) are unconfirmed, concentrated in two cells: recurrences C1 \lvl{minimal} (56 of 122) and complete-induction C2 \lvl{partial} (21 of 40). Unconfirmed answers are kept in the training data but excluded from the Group~A test cases (\cref{sec:testset}).
+% Source: "level check" lines of the Fir logs sdg-4050379.log (blind check), sdg-4058312.log (A and B required),
+% sdg-4067836.log and sdg-4082000.log (A required, B advisory). The 88-of-101 split was counted from the review files of the second test.
 
 \paragraph{Steps 4--5: reasons and label.}
-The teacher writes one sentence per criterion explaining why the answer earns its level (temperature 0.2). It is told the levels, which it must not change, and the facts known about the answer: the kind of mistake each rewritten part was given, or what the code found in a DFA or expression. Without these facts, reasons in the test runs sometimes named the wrong cause or a counterexample the expression does not match. If a reason cannot be parsed, the first sentence of the level's rubric text is used instead. Code then writes the label: the grade line, one line per criterion with its level and points from the rubric, and a \texttt{Total:} line that adds them up (\cref{app:seed}).
+The teacher writes one sentence per criterion explaining why the answer earns its level (temperature 0.2). It is told the levels, which it must not change, and the facts known about the answer: the kind of mistake each rewritten part was given, or what the code found in a DFA or expression. Without these facts, reasons in the test runs sometimes named the wrong cause or a counterexample the expression does not match; in the full runs, 199 of the 200 strings that regular-expression reasons cite as counterexamples are misclassified by the expression, as the reason says. If a reason cannot be parsed, the first sentence of the level's rubric text is used instead; this did not happen in either full run.
+% Counterexamples: checked by enumeration on the combined v1+v2 data during the data review (not a repository script; TODO [Data lead]: add the check to tools/ or drop the number).
+% Fallbacks: "reasons taken from the rubric" lines of sdg-4067836.log and sdg-4082000.log (0 each). Code then writes the label: the grade line, one line per criterion with its level and points from the rubric, and a \texttt{Total:} line that adds them up (\cref{app:seed}).
 
 \paragraph{Formal topics: DFAs and regular expressions.}
-For these topics every criterion grades the same machine or expression, so no part is independent of the others, but the object can be executed. For DFAs (\file{tools/grade_first_formal.py}), the teacher writes correct reference DFAs, which code parses and compares with the rubric's DFA up to renaming of states. Code then makes the mistakes itself, redirecting transitions (C1), changing the accepting states (C2) or deleting and duplicating transitions (C3), writes the result as a list of arrows, as $\delta(q,a)=r$ equations, as a transition table or in sentences, keeps a layout only if parsing it back gives the same DFA, and grades the result by the rubric's rules, trying every renaming of the states. The label of a DFA answer is therefore computed, not judged. For regular expressions, the grade is chosen first and the teacher rewrites the reference expression and explanation to fit it; code tests the rewrite on every string up to length~10 against the question's language, so that a \lvl{full} soundness or completeness level is really sound or complete, a \lvl{none} soundness level matches every string, and anything between is really unsound or incomplete. Whether a flaw is \lvl{partial} (one kind of wrong string) or \lvl{minimal} (several) cannot be decided by code, so the teacher grades those criteria blind, given the shortest strings that the expression gets wrong, and the rewrite is kept only if its grade matches the target.
+For these topics every criterion grades the same machine or expression, so no part is independent of the others, but the object can be executed. For DFAs (\file{tools/grade_first_formal.py}), the teacher writes correct reference DFAs, which code parses and compares with the rubric's DFA up to renaming of states. Code then makes the mistakes itself, redirecting transitions (C1), changing the accepting states (C2) or deleting and duplicating transitions (C3), writes the result as a list of arrows, as $\delta(q,a)=r$ equations, as a transition table or in sentences, keeps a layout only if parsing it back gives the same DFA, and grades the result by the rubric's rules, trying every renaming of the states. The label of a DFA answer is therefore computed, not judged. Per question, about 20\% of the DFA answers are correct, 35\% have one criterion off, 25\% two and 15\% three, and at least one only describes what the states mean, with no machine.
+
+For regular expressions, the grade is chosen first and the teacher rewrites the reference expression and explanation to fit it (temperature 0.7, up to five tries). About 20\% of the answers are correct, 15\% have only the explanation off, and the rest have a flawed expression, cycling through nine combinations of soundness and completeness levels; completeness is never targeted at \lvl{none}. Code tests every rewrite on every string up to length~10 against the question's language, so that a \lvl{full} soundness or completeness level is really sound or complete, a \lvl{none} soundness level matches every string, and anything between is really unsound or incomplete. Whether a flaw is \lvl{partial} (one kind of wrong string) or \lvl{minimal} (several) cannot be decided by code, so the teacher grades those criteria, and an off explanation, blind, given the shortest strings that the expression gets wrong, and the rewrite is kept only if every grade matches the target. Regular expressions lose the most answers: 13 of 78 in the first full run (17\%) and 44 of 180 in the second (24\%), mostly because no try passed the code check (178 of the 220 rejected tries in the second run), and mostly on combinations where both soundness and completeness are off.
+
+When we re-parsed every DFA and expression in the two full runs with a separate script, it reproduced all 258 DFA labels, and all 201 expressions had the soundness and completeness that their labels require.
+% Source: tools/grade_first_formal.py (dfa_plan, regex_plan, REGEX_PAIRS, build_regex); "answers built" lines and the
+% regex review files (grade_first_review/regex_*.md) of sdg-4067836 and sdg-4082000.
+% Re-check: done during the data review on the v1 (78 DFA, 65 regex) and v2 (180 DFA, 136 regex) outputs, not with a repository script.
+% TODO [Data lead]: commit the re-check script or drop the last sentence.
+
+\paragraph{Test runs and full runs.}
+\Cref{tab:gfruns} lists the runs of the blocks on Fir. We read the review files of each test run before starting the next. In test~1, 2 of 5 asymptotic answers meant to be \lvl{partial} on C3 still earned full marks, and the teacher's \lvl{partial}/\lvl{minimal} levels for regular expressions were wrong in 3 of 9 cases; this led to the level check and to the blind regular-expression check with facts. Tests~2 and~3 tuned the level check as described above. The training data come from the two full runs only. The second was started after the fixes found in the first (\cref{sec:filtering}), with twice as many references per question and a different seed, so that its answers are new rather than copies of the first run's.
+
+\begin{table}[t]
+\centering
+\caption{Grade-first runs with the InstructLab blocks on Fir. ``Answers per question'' is \ilab{}'s \texttt{-{}-sdg-scale-factor}. An answer is lost when no try passes the checks. Only the two full runs are used for training.}
+\label{tab:gfruns}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{llllccr}
+\toprule
+Run & Date & Topics (questions) & Level check & Answers/q. & Refs/q. & Built / planned\\
+\midrule
+Test 1 & 13 Nov & 3$^{a}$ (18) & none & 3 & 5 & 54 / 54\\
+Test 2 & 14 Nov & 8 (48) & blind regrade & 6 & 5 & 215 / 288\\
+Test 3 & 14 Nov & 6 proof (36) & A and B required & 6 & 5 & 195 / 216\\
+Full run v1 & 14 Nov & 8 (48) & A; B advisory & 13 & 5 & 603 / 624\\
+Full run v2 & 14 Nov & 8 (48) & A; B advisory & 30 & 10 & 1,383 / 1,440\\
+Test-set run & 16 Nov & 8 (48) & A; B advisory & \ph{X} & \ph{X} & 454 / \ph{XXX}\\
+\bottomrule
+\multicolumn{7}{l}{\footnotesize $^{a}$ Asymptotic analysis, DFAs and regular expressions.}
+\end{tabular}
+% Test 1-3 are the team's "test 2"-"test 4" runs: folder 2026-11-13_234238 (no job log kept), Fir jobs 4050379 and 4058312.
+% v1 = job 4067836 (--seed 0), v2 = job 4082000 (--seed 1). Built / planned: "answers planned" and "answers built" lines of each log;
+% references per question: "references usable" lines (test 1: review files).
+% TODO [Data lead]: add the job ID, seed, scale factor and references of the test-set run; 454 candidates per test_set/groupA_40_final.json.
+\end{table}
 
 \subsection{Cleaning and Filtering}\label{sec:filtering}
-Three scripts run between generation and training. \file{tools/clean_grade_first.py} drops grade-first answers that do not read like a student's. In the first full run (14 November 2026), 22 of 603 answers (3.6\%) contained the teacher drafting or talking about its task (``Wait, re-check sum'', ``The prompt says \ldots''); most came from a few references that every answer built on them copied, and all six answers of the non-minimal-constant scenario were affected, because its instruction asked for a proof of something false. The generator now rejects such text itself, and the scenario prompt was rewritten. The script can also drop unconfirmed answers and, when building a test set, every answer that already appears in a training file. \file{tools/combine_sdg.py} joins the newest run of each topic into one knowledge file (phase~1) and one skills file (phase~2), shuffled with a fixed seed, and records sources and removals in a manifest. Finally, \file{training/prepare_data.py} strips \texttt{<think>} blocks and drops examples with unfinished thinking, leaked chat-template tokens (the teacher writing past its answer), knowledge answers cut off mid-sentence, and exact duplicates.
+Three scripts run between generation and training. \file{tools/clean_grade_first.py} drops grade-first answers that do not read like a student's. In the first full run (14 November 2026), 22 of 603 answers (3.6\%) contained the teacher drafting or talking about its task (``Wait, re-check sum'', ``The prompt says \ldots''); most came from a few references that every answer built on them copied, and all six answers of the non-minimal-constant scenario were affected, because its instruction asked for a proof of something false. The generator now rejects such text itself, and the scenario prompt was rewritten; the second full run, made with these fixes, needed no cleaning (0 of 1,383 answers dropped). The script can also drop unconfirmed answers (\texttt{-{}-drop-unconfirmed}) and, when building a test set, every answer whose student text already appears in a training file (\texttt{-{}-exclude-answers}); for Group~A this removed 12 candidates (\cref{sec:testset}). \file{tools/combine_sdg.py} joins the newest run of each topic into one knowledge file (phase~1) and one skills file (phase~2), shuffled with a fixed seed, and records sources and removals in a manifest. For the grading data we combined the two full runs with \texttt{-{}-full-skills}, \texttt{-{}-clean-grades} and \texttt{-{}-dedupe}, which removed 12 duplicate answers (all regular expressions) and left 1,952 graded answers. Combining the runs is safe because both write their labels the same way, by code from the targets, and the first run's answers with drafting text had been removed by cleaning. \Cref{tab:dist} shows that their grades are spread much like the seeds', unlike the teacher-graded data. The one sparse range is 10--19\% of the maximum (5 of 1,952 answers): an answer has at most three parts off, so very low totals come mostly from whole-answer scenarios, whose totals the rubric fixes. Finally, \file{training/prepare_data.py} strips \texttt{<think>} blocks and drops examples with unfinished thinking, leaked chat-template tokens (the teacher writing past its answer), knowledge answers cut off mid-sentence, and exact duplicates.
 
-\Cref{tab:data} summarises the data. The grading-stage training file used for the test-set overlap check (\file{stage2_v2clean_2026-11-15}) contains 1,948 graded student answers, of which 1,888 come from grade-first generation and 60 from earlier runs.
-\todo{}{Describe the 60 ``legacy'' answers (which pipeline, kept why), and fill the per-topic counts in \cref{tab:data} from \file{manifest.json} and the \file{prepare_data.py} log of the final training files.}
+\begin{table}[t]
+\centering
+\caption{Grades in the seeds, in the largest teacher-graded set and in the combined grade-first data.}
+\label{tab:dist}
+\small
+\begin{tabular}{lrrr}
+\toprule
+ & Seeds & Teacher-graded (v6) & Grade-first (v1 + v2)\\
+\midrule
+Graded answers & 48 & 2,083 & 1,952\\
+Answers with full marks & 16.7\% & 61.6\% & 21.7\%\\
+Answers with 0 & 4.2\% & 0.0\% & 7.3\%\\
+Mean grade (share of the maximum) & 60.0\% & 84.3\% & 65.5\%\\
+\midrule
+Criteria & 155 & 6,663 & 6,317\\
+\quad at \lvl{full} & 41.9\% & 72.8\% & 55.0\%\\
+\quad at \lvl{partial} & 22.6\% & 14.1\% & 10.8\%\\
+\quad at \lvl{minimal} & 16.1\% & 10.7\% & 15.3\%\\
+\quad at \lvl{none} & 19.4\% & 2.4\% & 18.9\%\\
+\bottomrule
+\end{tabular}
+% Source: stats.json from tools/data_stats.py for data/combined/qwen3-30b-v6 and data/combined/grade_first_v2
+% (grading_overall and levels; the seeds block of the latter covers the 48 grading seeds).
+\end{table}
+
+\Cref{tab:data} summarises the data. The two full runs built 1,986 graded answers; cleaning and de-duplication left 1,952. The grading-stage training file used for the test-set overlap check (\file{stage2_v2clean_2026-11-15}) contains 1,948 graded student answers, of which 1,888 come from grade-first generation and 60 from earlier runs.
+\todo{}{Explain the step from the 1,952 combined grade-first answers to the 1,888 in \file{stage2_v2clean_2026-11-15} (check its \file{manifest.json} and the \file{prepare_data.py} log), describe the 60 ``legacy'' answers (which pipeline, kept why), and fill the remaining cells of \cref{tab:data}.}
 
 \begin{table}[t]
 \centering
@@ -317,13 +394,15 @@ Three scripts run between generation and training. \file{tools/clean_grade_first
 Source & Seeds & Generated & In training file\\
 \midrule
 Knowledge (5 entries; phase 1) & 25 contexts & \ph{X,XXX} & \ph{X,XXX}\\
-Grading skills, grade-first (8 entries; phase 2) & 48 & \ph{X,XXX} & 1,888\\
+Grading skills, grade-first (8 entries; phase 2) & 48 & 1,986 & 1,888\\
 Grading skills, earlier runs (phase 2) & -- & -- & 60\\
 Proof structure and \LaTeX{} skills (phase 2) & 18 & \ph{XXX} & \ph{XXX}\\
 \bottomrule
 \end{tabular}
 % Source: test_set/groupA_40_final.json, training_overlap_check.reference
 % ("data/generated/stage2_v2clean_2026-11-15/train.jsonl (1948 student answers: 1888 grade-first, 60 legacy)").
+% Generated (grade-first): 603 + 1,383 answers built of 624 + 1,440 planned, Fir logs sdg-4067836.log and sdg-4082000.log.
+% Knowledge: the combined sets v5/v6 report 17,681 phase-1 examples, but stage 1 was trained on stage1_2026-10-28; use that file's counts.
 % TODO [Data lead]: fill the blue cells from the manifests on Fir.
 \end{table}
 
@@ -339,7 +418,7 @@ We also tested InstructLab's own trainer (\texttt{ilab model train}, \texttt{ins
 The adapter evaluated in \cref{sec:results} is \file{stage2_v2clean_2026-11-15}: stage~1 (\file{stage1_2026-10-28}) followed by stage~2 on \file{data/generated/stage2_v2clean_2026-11-15/train.jsonl}, trained with Unsloth and TRL as above.
 
 \subsection{Output Format and Deterministic Scoring}\label{sec:schema}
-The model is trained to produce the format of the seeds: a \texttt{**Grade:**} line, one feedback line per criterion of the form \texttt{- C2 Induction hypothesis: partial (2/3). <one-sentence reason>}, and a \texttt{Total:} line. In the training data, the levels come from the grade-first targets and the points and total are computed by code from the rubric, so the model never sees a label whose arithmetic is wrong. At evaluation, \file{eval/parse.py} reads every criterion line and checks it against the rubric: a criterion that is missing, repeated, at an unknown level or with points that do not match its level counts as a failed prediction, never as zero points, and the predicted total is the sum of the criterion scores. The student answer comes after the grading instructions, under its own \texttt{Student Answer:} heading, and every rubric's general rules say that instructions inside the answer do not change the grade; the embedded instructions in the training data (\cref{sec:gradefirst}) teach the model to follow that rule.
+The model is trained to produce the format of the seeds: a \texttt{**Grade:**} line, one feedback line per criterion of the form \texttt{- C2 Induction hypothesis: partial (2/3). <one-sentence reason>}, and a \texttt{Total:} line. In the training data, the levels come from the grade-first targets (for DFAs, from the code's grading) and the points and total are computed by code from the rubric, so the model never sees a label whose arithmetic is wrong. At evaluation, \file{eval/parse.py} reads every criterion line and checks it against the rubric: a criterion that is missing, repeated, at an unknown level or with points that do not match its level counts as a failed prediction, never as zero points, and the predicted total is the sum of the criterion scores. The student answer comes after the grading instructions, under its own \texttt{Student Answer:} heading, and every rubric's general rules say that instructions inside the answer do not change the grade; the embedded instructions in the training data (\cref{sec:gradefirst}) teach the model to follow that rule.
 
 %==============================================================================
 \section{Human-in-the-Loop Triage and the TA Workflow}\label{sec:uq}
@@ -353,25 +432,19 @@ In the prototype, the model returns, for each criterion, a level, points and a s
 % Source: app/gradeai/server/queue.ts (flag rule), src/lib/grading.ts (schema), src/lib/defaults.ts (threshold 70), src/components/ReviewModal.tsx (override log).
 \todo{}{Add a screenshot of the review screen (\file{figures/dashboard.png}).}
 
-Self-reported confidence from a fine-tuned model is a weak signal, which is why we planned the agreement-based rule below.
+Self-reported confidence from a fine-tuned model is a weak signal, so we also tested an agreement-based rule (\cref{sec:sc}).
 
 % \begin{figure}[t]\centering
 %   \includegraphics[width=0.9\linewidth]{figures/dashboard.png}
 %   \caption{TA review screen in \gradeai{}.}\label{fig:dashboard}
 % \end{figure}
 
-\subsection{Planned: Self-Consistency Flagging}\label{sec:sc}
-The planned rule grades each submission $x$ in $k=5$ independent runs. Let $\ell_i^{(j)}(x)\in\levels=\{\lvl{full},\lvl{partial},\lvl{minimal},\lvl{none}\}$ be the level given to criterion $i$ in run $j$, with $\ell_i^{(j)}=\bot$ if the run's output is invalid. The agreement on criterion $i$ is the share of runs that give the majority level,
-\begin{equation}\label{eq:agree}
-  C_i(x)=\max_{l\in\levels}\frac{1}{k}\sum_{j=1}^{k}\indic\!\left[\ell_i^{(j)}(x)=l\right],
-\end{equation}
-the consensus level is the $l$ that attains the maximum, and the submission is flagged if any criterion falls below a threshold $\tau$ or any run is invalid:
-\begin{equation}\label{eq:flag}
-  g(x)=1 \iff \exists\, i:\; C_i(x)<\tau \;\;\lor\;\; \exists\, j:\ \text{run } j \text{ is invalid}.
-\end{equation}
-With $k=5$, $\tau=0.8$ flags any criterion on which two or more runs disagree with the majority. Unflagged submissions receive the consensus grade, still subject to spot checks; flagged ones go to the review screen. Our targets are that at most 20\% of submissions are flagged and that flagged grades are wrong at least twice as often as unflagged ones.
-This rule is not yet implemented: the evaluation decodes at temperature 0, so repeated runs are identical, and the team has not yet decided how the five runs should differ (sampling temperature, or paraphrased prompts).
-\todo{}{Decide how the five runs differ, implement it in \file{eval/metrics.py} and the worker, and fill \cref{tab:rq_triage}; otherwise move this subsection to future work.}
+\subsection{Flagging Inconsistent Grades Across Runs}\label{sec:sc}
+We graded each of the 101 submissions in Group B v4 five times with the \gradeai{} adapter (V2) at each of four temperatures (0, 0.3, 0.5, and 0.7). Higher temperatures allow more variation in the model's responses. For each submission, we kept the prompt fixed and used a different random seed for each of the five runs at a given temperature. We kept the original grade from the evaluation at temperature 0 and used the repeated runs to decide whether the submission needed TA review.
+
+At each temperature, we compared the five runs one rubric criterion at a time. We flagged the submission if two valid predictions differed in either the level or the points awarded. For example, if four runs gave full credit for the inductive step and one gave partial credit, we flagged the submission. We excluded invalid predictions (for example, a reply that could not be parsed), so a criterion needed at least two valid predictions to trigger a flag. Our targets were to flag at most 20\% of submissions and to see a grading error rate at least twice as high in flagged submissions as in unflagged submissions. \Cref{sec:res_triage} reports how often this rule flagged submissions and how many of those submissions contained a grading error.
+% Source: Slurm job 6696570 (~/gradeai-groupb-temp: config.json; flag rule in analyze_groupb_temperature.py).
+% Seeds 1-5, 301-305, 501-505, 701-705; top-p 1, at most 2,048 tokens, thinking off; saved eval-prompt-v3 prompts of job 4589085.
 
 %==============================================================================
 \section{Experimental Setup and Benchmarking}\label{sec:setup}
@@ -383,9 +456,9 @@ This rule is not yet implemented: the evaluation decodes at temperature 0, so re
   \item[RQ3] \emph{Invariance and robustness.} Does the model keep its grade when an answer is paraphrased or has typos and grammar mistakes, lower it when a step is removed or an error added, and ignore embedded instructions? (Target: $\ge 90\%$ paraphrase consistency.)
   \item[RQ4] \emph{Ablation.} What do the knowledge stage and the grading stage each contribute, and how does grade-first data compare with fixed-rubric data?
   \item[RQ5] \emph{Generation method.} Does the InstructLab pipeline produce better training data than generating it directly with a frontier model such as Claude Opus 5.5?
-  \item[RQ6] \emph{Triage.} Does the flagging rule of \cref{eq:flag} concentrate errors in the flagged submissions?
+  \item[RQ6] \emph{Triage.} Does the flagging rule of \cref{sec:sc} concentrate errors in the flagged submissions?
 \end{description}
-RQ1 is answered in \cref{sec:res_data}, RQ2--RQ4 in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4}. RQ5 and RQ6 have no results yet.
+RQ1 is answered in \cref{sec:res_data}, RQ2--RQ4 in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4}. RQ6 is answered in \cref{sec:res_triage}, and RQ5 has no result yet.
 
 \subsection{Test Sets}\label{sec:testset}
 Both test sets are kept out of generation and training, pinned by SHA-256 hash, and given to the model only through the evaluation suite, which refuses to run on a file with the wrong hash.
@@ -419,7 +492,7 @@ and breakdowns by topic, test type and reference level. Headline metrics come wi
 %==============================================================================
 \section{Results and Discussion}\label{sec:results}
 \begin{center}\fbox{\parbox{0.92\linewidth}{\small
-\textbf{Status note (delete before submission).} The numbers in \cref{sec:res_data} are measured and come from the repository. The numbers in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4} are measured on Fir (job IDs in the source comments) and still need to be copied into \file{results/}. Every number in blue in \cref{sec:res_triage} is a placeholder.
+\textbf{Status note (delete before submission).} The numbers in \cref{sec:res_data} are measured and come from the repository. The numbers in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4} are measured on Fir (job IDs in the source comments) and still need to be copied into \file{results/}.
 }}\end{center}
 
 \subsection{Label Fidelity of Grade-First Data (RQ1)}\label{sec:res_data}
@@ -572,21 +645,45 @@ The evaluation prompt has an output-format block that the training prompts lack 
 % Source: Fir jobs 6262009 (A) and 6466681 (B), FT_ONLY runs from branch feature/eval-prompt-train-v1.
 
 \subsection{Triage Efficacy (RQ6)}\label{sec:res_triage}
-\begin{table}[t]
+At temperature 0.3, the strict rule flagged 16 of the 101 submissions for TA review (15.8\%). The model's original grade disagreed with the reference label on at least one rubric criterion in 12 of the 16 flagged submissions (75\%) and in 14 of the 85 unflagged submissions (16.5\%). Grading errors were 4.6 times as common in the flagged group. The rule met both targets in \cref{sec:sc} on this dataset, though it caught only 12 of the 26 submissions with a grading error (46\%).
+
+Temperature 0.3 gave the best balance between catching errors and keeping the review workload low (\cref{tab:rq_temps}). At temperature 0, the five runs produced nearly identical grades, and the rule flagged only one submission. At both 0.5 and 0.7, the number rose to 25 submissions (24.8\%), above the 20\% target, while the error ratio fell to 3.5. Grades also varied more on criteria the model had originally scored correctly. The rule flagged 9 such criteria at 0.3, compared with 23 at 0.5 and 19 at 0.7.
+
+Repeated grading can miss errors when the model gives the same grade each time. Across the three temperatures above zero, the rule never flagged 13 of the 29 criteria where the original grade differed from the reference label. We chose the temperature and the rule using the same 101 submissions we used to evaluate them. The \gradeai{} app also uses a different prompt, so it may flag a different share of submissions in practice.
+
+\begin{table}[!htb]
 \centering
-\caption{Coverage and error concentration under the flagging rule (\cref{eq:flag}).}
+\caption{The strict flagging rule (\cref{sec:sc}) at temperature 0.3 on Group B v4.}
 \label{tab:rq_triage}
 \small
 \begin{tabular}{lccc}
 \toprule
-Group & Submissions (\%) & Accuracy (\%) & Share of all errors (\%)\\
+Group & Submissions (\%) & Error-free (\%) & Share of error submissions (\%)\\
 \midrule
-Unflagged (accepted) & \ph{--} & \ph{--} & \ph{--}\\
-Flagged (TA review) & \ph{--} & \ph{--} & \ph{--}\\
+Unflagged (accepted) & 85 (84.2) & 83.5 & 53.8\\
+Flagged (TA review) & 16 (15.8) & 25.0 & 46.2\\
 \bottomrule
 \end{tabular}
-% TODO [Evaluation lead]: Fill once self-consistency flagging exists (sec:sc). Add a coverage--risk
-% curve that sweeps tau.
+% Source: Slurm job 6696570, re-analysed with the reference labels only (~/gradeai-groupb-temp/results/6696570/analysis_label_only/label_only.json).
+% Errors: the 29 criteria where the temperature-0 grade of job 4589085 differs from the label (26 submissions).
+\end{table}
+
+\begin{table}[!htb]
+\centering
+\caption{The strict flagging rule at each temperature on Group B v4.}
+\label{tab:rq_temps}
+\small
+\begin{tabularx}{\linewidth}{c*{5}{>{\centering\arraybackslash}X}}
+\toprule
+Temperature & Flagged & Errors caught (/26) & Correct flagged (/295) & Wrong (\%), flagged / unflagged & Ratio (95\% CI)\\
+\midrule
+0 & 1 (1.0\%) & 1 & 0 & 100 / 25.0 & --\\
+\textbf{0.3} & \textbf{16 (15.8\%)} & \textbf{12} & \textbf{9} & \textbf{75.0 / 16.5} & \textbf{4.6 (2.8--9.1)}\\
+0.5 & 25 (24.8\%) & 14 & 23 & 56.0 / 15.8 & 3.5 (1.8--7.9)\\
+0.7 & 25 (24.8\%) & 14 & 19 & 56.0 / 15.8 & 3.5 (2.0--9.2)\\
+\bottomrule
+\end{tabularx}
+% Source: same as tab:rq_triage (label_only.json, strict rule). CIs: percentile bootstrap over question_id, 2,000 resamples, seed 0.
 \end{table}
 
 \subsection{Qualitative Error Analysis}
@@ -637,7 +734,7 @@ We disclose the following uses of AI tools. (i) Qwen3.8-27B (and, in early runs,
 InstructLab makes it possible to fine-tune a local grader without any real student work, but for rubric grading its default pipeline produced data with invented rubrics, few flawed answers and labels no better than the teacher's judgement. We replaced it step by step: 48 original questions with machine-checked, single-source rubrics; a pipeline that keeps each rubric fixed; and grade-first generation, in which code decides every grade, the teacher only writes correct references, minimal rewrites and reasons, and code builds and grades automata and regular expressions. On an audited sample, the generated levels agreed with the audited ones on 97.7\% of criteria, and the remaining errors were concentrated where code leaves the decision to the teacher. The general lesson is that when the label of a synthetic example can be decided before the example is written, it should be: the teacher model is far more reliable at writing text to a specification than at judging it.
 Fine-tuning Qwen3.8-27B on this data raises criterion agreement from 81.4\% to 95.3\% on new answers to the training questions, and from 88.0\% to 91.4\% on new questions, where the gain is not significant.
 
-Future work includes self-consistency flagging (\cref{sec:sc}); answers with cascading errors, which need an explicit rule for how errors propagate; extending code checking to more topics, for example checking induction algebra symbolically; aligning the \gradeai{} prompt with the training format and measuring TA time and agreement on real, consented submissions under institutional review; and extending the taxonomy to MAT102.
+Future work includes applying the flagging rule in \gradeai{} and validating it with the app's own prompt (\cref{sec:sc}); answers with cascading errors, which need an explicit rule for how errors propagate; extending code checking to more topics, for example checking induction algebra symbolically; aligning the \gradeai{} prompt with the training format and measuring TA time and agreement on real, consented submissions under institutional review; and extending the taxonomy to MAT102.
 
 \section*{Acknowledgments}
 We thank our instructor Rutwa Engineer, our mentors at Red Hat and IBM \todo{}{names}, David Liu and Daniel Zingaro for the CSC236 course notes, and the Digital Research Alliance of Canada for compute on Fir (allocation \file{def-engine14}).

@@ -6,6 +6,7 @@ import { hasLatexMath } from '../lib/latex'
 import { Bar, Button, Confirm, Label, Modal, Notice, Spinner, StatusBadge } from './ui'
 import DocumentViewer from './DocumentViewer'
 import LatexExtract from './LatexExtract'
+import { LEVELS, levelOf } from '../lib/trained'
 
 type FileViewMode = 'split' | 'original' | 'text'
 type ExtractFormat = 'latex' | 'raw'
@@ -15,7 +16,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
   const { submissions, rubrics, me, saveSubmission, deleteSubmission, getContent, notify, logActivity, role, regrade: queueRegrade, model } = app
   const perms = usePerms()
   const sub = submissions.find(s => s.id === id) ?? null
-  const [tab, setTab] = useState<'feedback' | 'file'>('feedback')
+  const [tab, setTab] = useState<'feedback' | 'file' | 'reply'>('feedback')
   const [fileView, setFileView] = useState<FileViewMode>('split')
   const [extractFormat, setExtractFormat] = useState<ExtractFormat>('latex')
   const [splitFeedback, setSplitFeedback] = useState(false)
@@ -24,6 +25,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
   const [content, setContent] = useState<string | null>(null)
   const [busy, setBusy] = useState<'' | 'save' | 'regrade'>('')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [regradeRubricId, setRegradeRubricId] = useState('')
   const people = usePeople(sub ? [sub.approvedBy ?? '', sub.uploadedBy, sub.gradedBy !== 'AI' ? sub.gradedBy : ''] : [])
 
   useEffect(() => {
@@ -38,6 +40,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
     setSplitFeedback(false)
     setSplitPaneTab('original')
     setContent(null)
+    setRegradeRubricId(sub?.rubricId ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
@@ -68,6 +71,9 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
   const hasVisualFile = Boolean(sub.storedFile && (sub.fileKind === 'image' || sub.fileKind === 'scan' || sub.fileKind === 'pdf'))
   const isSplit = hasVisualFile && ((tab === 'feedback' && splitFeedback) || (tab === 'file' && fileView === 'split'))
   const modalWidth = isSplit ? 1180 : hasVisualFile && tab === 'file' ? 920 : 760
+
+  /** The rubric criterion a result belongs to (by name, then by position), for choosing a level. */
+  const rubricCrit = (c: CriterionResult, i: number) => rubric?.criteria.find(rc => rc.name === c.name) ?? rubric?.criteria[i]
 
   function setCrit(i: number, p: Partial<CriterionResult>) {
     setDraft(d => d && ({ ...d, criteria: d.criteria.map((c, j) => (j === i ? { ...c, ...p } : c)) }))
@@ -104,8 +110,10 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
     if (!sub) return
     setBusy('regrade')
     try {
-      await queueRegrade(sub.id)
-      notify(model.online ? `${sub.student} is back in the queue — the model will regrade it now.` : `${sub.student} is queued. It will be regraded when the Fir model comes online.`)
+      const switching = !!regradeRubricId && regradeRubricId !== sub.rubricId
+      await queueRegrade(sub.id, switching ? regradeRubricId : undefined)
+      const withRubric = switching ? ` with ${rubrics.find(r => r.id === regradeRubricId)?.name ?? 'the new rubric'}` : ''
+      notify(model.online ? `${sub.student} is back in the queue — the model will regrade it${withRubric} now.` : `${sub.student} is queued. It will be regraded${withRubric} when the Fir model comes online.`)
       onClose()
     } catch { /* toast shown */ } finally {
       setBusy('')
@@ -199,7 +207,27 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
               {c.name}{c.level ? <span className="mono text-[10px] ml-2" style={{ color: 'var(--muted-foreground)' }}>{c.level}</span> : null}
             </span>
             {editable ? (
-              <span className="flex items-center gap-1 mono text-xs">
+              <span className="flex items-center gap-2 mono text-xs">
+                {(() => {
+                  const rc = rubricCrit(c, i)
+                  if (!rc || !LEVELS.every(n => levelOf(rc, n))) return null
+                  const current = (LEVELS as readonly string[]).includes(c.level ?? '') && levelOf(rc, c.level as (typeof LEVELS)[number])?.points === c.earned ? c.level! : ''
+                  return (
+                    <>
+                      <label className="sr-only" htmlFor={`lvl-${i}`}>{c.name} level</label>
+                      <select
+                        id={`lvl-${i}`}
+                        value={current}
+                        onChange={e => { const l = levelOf(rc, e.target.value as (typeof LEVELS)[number]); if (l) setCrit(i, { level: e.target.value, earned: l.points }) }}
+                        className="px-1.5 py-1 rounded outline-none"
+                        style={inputStyle}
+                      >
+                        {!current && <option value="">{c.level === 'Not assessed' ? 'Not assessed' : 'custom'}</option>}
+                        {LEVELS.map(n => <option key={n} value={n}>{n} ({levelOf(rc, n)!.points})</option>)}
+                      </select>
+                    </>
+                  )
+                })()}
                 <label className="sr-only" htmlFor={`crit-${i}`}>{c.name} points</label>
                 <input
                   id={`crit-${i}`}
@@ -208,7 +236,12 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
                   max={c.max}
                   step={0.5}
                   value={c.earned}
-                  onChange={e => setCrit(i, { earned: Math.max(0, Math.min(c.max, Number(e.target.value))) })}
+                  onChange={e => {
+                    const earned = Math.max(0, Math.min(c.max, Number(e.target.value)))
+                    const rc = rubricCrit(c, i)
+                    const match = rc && LEVELS.find(n => levelOf(rc, n)?.points === earned)
+                    setCrit(i, { earned, level: match ?? 'custom' })
+                  }}
                   className="w-14 px-2 py-1 rounded text-right outline-none"
                   style={inputStyle}
                 />
@@ -277,10 +310,26 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
                 Download original
               </a>
             )}
-            {editable && rubric && !(sub.status === 'pending' && sub.queueState === 'grading') && (
-              <Button kind="secondary" size="sm" onClick={regrade} disabled={!!busy}>
-                {busy === 'regrade' ? <><Spinner size={12} /> Queuing…</> : sub.status === 'pending' ? 'Queue again' : 'Regrade'}
-              </Button>
+            {editable && rubrics.length > 0 && !(sub.status === 'pending' && sub.queueState === 'grading') && (
+              <>
+                <label className="sr-only" htmlFor="rv-regrade-rubric">Rubric to grade with</label>
+                <select
+                  id="rv-regrade-rubric"
+                  value={regradeRubricId}
+                  onChange={e => setRegradeRubricId(e.target.value)}
+                  title="Rubric to grade with"
+                  className="text-xs rounded px-2 py-1.5 outline-none max-w-[14rem]"
+                  style={inputStyle}
+                >
+                  {!rubric && <option value="">Choose a rubric…</option>}
+                  {rubrics.map(r => <option key={r.id} value={r.id}>{r.name} ({r.totalPoints} pts)</option>)}
+                </select>
+                <Button kind="secondary" size="sm" onClick={regrade} disabled={!!busy || !regradeRubricId}>
+                  {busy === 'regrade' ? <><Spinner size={12} /> Queuing…</>
+                    : regradeRubricId && regradeRubricId !== sub.rubricId ? 'Regrade with this rubric'
+                    : sub.status === 'pending' ? 'Queue again' : 'Regrade'}
+                </Button>
+              </>
             )}
             {editable && isDirty && <Button kind="secondary" size="sm" onClick={() => save(false)} disabled={!!busy}>Save changes</Button>}
             {editable && sub.status !== 'graded' && draft.criteria.length > 0 && (
@@ -302,13 +351,22 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
             {sub.overridden && sub.aiScore !== null && <div className="mono text-[10px] mt-1" style={{ color: 'var(--muted-foreground)' }}>AI gave {fmtScore(sub.aiScore)}</div>}
           </div>
           <div className="rounded p-3" style={{ background: 'var(--secondary)' }}>
-            <Label className="mb-2">AI Confidence</Label>
             {sub.confidence !== null ? (
-              <div className="flex items-center gap-3">
-                <Bar value={sub.confidence} color={confColor(sub.confidence)} height={6} />
-                <span className="mono text-sm" style={{ color: confColor(sub.confidence) }}>{sub.confidence}%</span>
-              </div>
-            ) : <span className="mono text-xs" style={{ color: 'var(--muted-foreground)' }}>—</span>}
+              <>
+                <Label className="mb-2">AI Confidence</Label>
+                <div className="flex items-center gap-3">
+                  <Bar value={sub.confidence} color={confColor(sub.confidence)} height={6} />
+                  <span className="mono text-sm" style={{ color: confColor(sub.confidence) }}>{sub.confidence}%</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <Label className="mb-2">Model reply</Label>
+                {sub.modelReply === undefined ? <span className="mono text-xs" style={{ color: 'var(--muted-foreground)' }}>—</span>
+                  : sub.formatIssues?.length ? <span className="mono text-xs" style={{ color: '#f59e0b' }}>⚠ {sub.formatIssues.length} problem{sub.formatIssues.length === 1 ? '' : 's'}</span>
+                  : <span className="mono text-xs" style={{ color: '#22c55e' }}>✓ Checks out</span>}
+              </>
+            )}
           </div>
           <div className="rounded p-3" style={{ background: 'var(--secondary)' }}>
             <Label className="mb-1">History</Label>
@@ -322,7 +380,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
 
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b" style={{ borderColor: 'var(--border)' }}>
           <div className="flex gap-1" role="tablist">
-            {(['feedback', 'file'] as const).map(t => (
+            {(sub.modelReply ? (['feedback', 'file', 'reply'] as const) : (['feedback', 'file'] as const)).map(t => (
               <button
                 key={t}
                 type="button"
@@ -332,7 +390,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
                 className="pb-2 px-3 text-xs"
                 style={{ color: tab === t ? 'var(--primary)' : 'var(--muted-foreground)', borderBottom: tab === t ? '2px solid var(--primary)' : '2px solid transparent', marginBottom: -1 }}
               >
-                {t === 'feedback' ? 'Feedback' : 'Submission'}
+                {t === 'feedback' ? 'Feedback' : t === 'file' ? 'Submission' : 'Model reply'}
               </button>
             ))}
           </div>
@@ -412,6 +470,12 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
           ) : (
             feedbackForm
           )
+        ) : tab === 'reply' ? (
+          <div>
+            {sub.formatIssues && sub.formatIssues.length > 0 && <Notice className="mb-3">The reply didn't fully match the trained format: {sub.formatIssues.join('; ')}.</Notice>}
+            <pre className="mono text-[11px] leading-relaxed whitespace-pre-wrap break-words rounded p-4 max-h-[420px] overflow-auto" style={{ background: 'var(--secondary)', color: 'var(--foreground)' }}>{sub.modelReply}</pre>
+            <div className="mono text-[10px] mt-2" style={{ color: 'var(--muted-foreground)' }}>Exactly what {sub.model ?? 'the model'} wrote. GradeAI takes each criterion's points from its level in the rubric.</div>
+          </div>
         ) : hasVisualFile ? (
           fileView === 'split' ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
@@ -456,5 +520,5 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
 
 function dirty(a: Submission, b: Submission) {
   return a.student !== b.student || a.studentId !== b.studentId || a.email !== b.email || a.summary !== b.summary ||
-    JSON.stringify(a.criteria.map(c => [c.earned, c.note])) !== JSON.stringify(b.criteria.map(c => [c.earned, c.note]))
+    JSON.stringify(a.criteria.map(c => [c.earned, c.note, c.level])) !== JSON.stringify(b.criteria.map(c => [c.earned, c.note, c.level]))
 }
