@@ -43,6 +43,15 @@ pinned hash when no --expected-sha256 is given. --rescore uses the file and hash
     python eval/run_eval.py --group A --model base --out runs --endpoint http://localhost:8000/v1
     python eval/run_eval.py --dataset test_set/groupB_60_draft.json --model base --out runs --endpoint ...
 
+Claude Sonnet can be run as a reference point through the Claude Code CLI (`claude -p`, on the
+logged-in Claude account and its usage limits; no API key, no --endpoint, no GPU):
+
+    python eval/run_eval.py --model sonnet --out runs
+
+It gets the same system and user messages as the vLLM runs, but Claude Code sets its own decoding
+(no temperature 0 or seed), so compare.py shows it beside base and fine-tuned with --reference, not
+as a paired test.
+
 Every result is provisional: the Group B v3 labels are AI-drafted and human-reviewed, but not
 independently TA-verified or frozen. In Group B v4, the 41 cases added to the v3 cases are AI-drafted
 and AI-reviewed, not independently human-verified. The Group A labels are teacher-model generated and
@@ -127,6 +136,19 @@ def load_dataset(group: str | None, path: str | None, expected_sha256: str | Non
         given = Path(path).expanduser().resolve() if path else None
         group = next((g.name for g in dataset.GROUPS.values() if given == g.default_path.resolve()), "B")
     return dataset.load_group(group, path, "default" if expected_sha256 is None else expected_sha256)
+
+
+def saved_dataset_path(info: dict) -> str:
+    """The test set a saved run used. Runs copied from another machine (e.g. Fir) record a path that
+    may not exist here; then the repo's own test_set file of the same name is used, but only if its
+    SHA-256 matches the one the run recorded (dataset.load checks it again)."""
+    path = Path(info["path"])
+    if path.exists():
+        return str(path)
+    local = dataset.REPO / "test_set" / path.name
+    if local.exists() and dataset.sha256_file(local) == info["sha256"]:
+        return str(local)
+    return str(path)
 
 
 def check_out_dir(out: Path) -> None:
@@ -218,6 +240,11 @@ def adapter_info(path: str | None) -> dict | None:
 def make_backend(args, client=None):
     decoding = backends.Decoding(temperature=args.temperature, top_p=args.top_p,
                                  max_tokens=args.max_tokens, seed=args.seed)
+    if args.model in backends.API_MODELS:
+        if args.endpoint or args.adapter:
+            raise RunError(f"--endpoint and --adapter are for vLLM runs, not {args.model!r}")
+        return backends.make_api_backend(args.model, decoding, served_model=args.served_model,
+                                         runner=client), decoding
     if not args.endpoint:
         raise RunError("a run needs --endpoint (the vLLM server)")
     return backends.make_backend(args.model, args.endpoint, decoding, served_model=args.served_model,
@@ -283,6 +310,9 @@ def run(args, client=None) -> tuple[Path, int]:
     warnings = []
     if decoding.temperature != 0:
         warnings.append(f"temperature is {decoding.temperature}, not 0: replies may differ between runs")
+    if args.model in backends.API_MODELS:
+        warnings.append(f"{served_model} is a reference run through Claude Code: it sets its own decoding (no "
+                        "temperature 0 or seed), so replies may differ between runs and can't match the vLLM runs")
     config = {
         "tool": "eval/run_eval.py",
         "created_at": now(),
@@ -295,7 +325,7 @@ def run(args, client=None) -> tuple[Path, int]:
         "model": {"role": args.model, "served_model": served_model,
                   "base_model": args.base_model, "adapter": adapter_info(args.adapter)},
         "backend": backend.describe(),
-        "decoding": decoding.to_dict(),
+        "decoding": backend.recorded_decoding(),
         "selection": selection.describe(),
         "selection_headline": selection.headline(),
         "metrics_settings": {"n_boot": args.n_boot, "seed": args.boot_seed},
@@ -349,7 +379,7 @@ def rescore(run_dir: Path, n_boot: int | None = None, seed: int | None = None) -
     config = json.loads((run_dir / CONFIG).read_text(encoding="utf-8"))
     if config.get("status") not in ("complete", "scoring_failed"):
         raise RunError(f"{run_dir} is not complete (status {config.get('status')}); start a new run instead")
-    ds = dataset.load(config["dataset"]["path"], expected_sha256=config["dataset"]["sha256"])
+    ds = dataset.load(saved_dataset_path(config["dataset"]), expected_sha256=config["dataset"]["sha256"])
     f = config["selection"]["filters"]
     selection = dataset.select(ds, test_types=f["test_type"], topics=f["topic"], question_ids=f["question_id"])
     if selection.describe() != config["selection"]:
@@ -388,7 +418,8 @@ def csv(value: str) -> list[str]:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rescore", metavar="RUN_DIR", help="re-parse and re-score a finished run")
-    p.add_argument("--model", choices=sorted(backends.SERVED_MODELS))
+    p.add_argument("--model", choices=backends.MODEL_CHOICES,
+                   help="base or fine_tuned (vLLM), or sonnet (Claude Code CLI, a reference run)")
     p.add_argument("--out", help="folder for run folders")
     p.add_argument("--group", choices=sorted(dataset.GROUPS),
                    help="test set: B (default, v4: test_set/groupB_v4_101.json) or A (test_set/groupA_40_final.json)")

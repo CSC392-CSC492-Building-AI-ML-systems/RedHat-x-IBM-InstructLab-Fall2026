@@ -18,6 +18,13 @@ is better for MAE, and mean signed error is judged by its distance from zero. Th
 coverage and parsing failures for both models, criterion-level changes, and per-topic and
 per-test-type agreement. Every metric of both models is in compare.json under "metrics".
 
+With --reference, a Claude Code run (run_eval.py --model sonnet) is shown beside both, with
+paired intervals for reference − base and reference − fine-tuned. It must have sent the same prompts
+for the same cases, but its decoding can't match (no temperature 0 or seed), so it is a reference
+point, not a controlled comparison.
+
+    python eval/compare.py --base runs/<base> --fine-tuned runs/<ft> --reference runs/<sonnet> --out runs/compare
+
 Writes <out>/<timestamp>_compare/compare.json and compare.md. Every result is provisional: the
 Group B labels are AI-drafted and human-reviewed, but not independently TA-verified or frozen.
 """
@@ -33,7 +40,7 @@ from pathlib import Path
 if __package__ in (None, ""):  # run as `python eval/compare.py`
     sys.path[0] = str(Path(__file__).resolve().parent.parent)
 
-from eval import dataset, metrics, parse, prompt, report, run_eval  # noqa: E402
+from eval import backends, dataset, metrics, parse, prompt, report, run_eval  # noqa: E402
 
 COMPUTED_KEYS = ("counts", "criterion", "qwk", "total", "format", "relations", "breakdowns")
 HIGHER = "higher_is_better"
@@ -85,20 +92,40 @@ def check_compatible(base: dict, ft: dict) -> list[str]:
     under = (b["model"].get("adapter") or {}).get("settings") or {}
     if base_model and under.get("base_model") and base_model != under["base_model"]:
         problems.append(f"the base run used {base_model!r}, but the adapter was trained on {under['base_model']!r}")
-    checks = [
-        ("dataset SHA-256", a["dataset"]["sha256"], b["dataset"]["sha256"]),
-        ("prompt template", a["prompt"]["template_sha256"], b["prompt"]["template_sha256"]),
-        ("prompts file (recorded)", a["prompts_file"]["sha256"], b["prompts_file"]["sha256"]),
-        ("prompts file (on disk)", base["prompts_sha256"], ft["prompts_sha256"]),
-        ("filters", a["selection"]["filters"], b["selection"]["filters"]),
-        ("selected cases", a["selection"]["selected_case_ids"], b["selection"]["selected_case_ids"]),
-        ("context parents", a["selection"]["context_parent_ids"], b["selection"]["context_parent_ids"]),
-        ("decoding settings", a["decoding"], b["decoding"]),
-    ]
+    checks = same_test_checks(base, ft) + [("decoding settings", a["decoding"], b["decoding"])]
     problems += [f"the runs differ in {what}: {x!r} vs {y!r}" for what, x, y in checks if x != y]
     for name, run in (("base", base), ("fine-tuned", ft)):
         if run["prompts_sha256"] != run["config"]["prompts_file"]["sha256"]:
             problems.append(f"the {name} run's prompts.jsonl no longer matches its config")
+    return problems
+
+
+def same_test_checks(x: dict, y: dict) -> list[tuple]:
+    """What two runs must share to be scored on the same test: data, prompts and cases."""
+    a, b = x["config"], y["config"]
+    return [
+        ("dataset SHA-256", a["dataset"]["sha256"], b["dataset"]["sha256"]),
+        ("prompt template", a["prompt"]["template_sha256"], b["prompt"]["template_sha256"]),
+        ("prompts file (recorded)", a["prompts_file"]["sha256"], b["prompts_file"]["sha256"]),
+        ("prompts file (on disk)", x["prompts_sha256"], y["prompts_sha256"]),
+        ("filters", a["selection"]["filters"], b["selection"]["filters"]),
+        ("selected cases", a["selection"]["selected_case_ids"], b["selection"]["selected_case_ids"]),
+        ("context parents", a["selection"]["context_parent_ids"], b["selection"]["context_parent_ids"]),
+    ]
+
+
+def check_reference(base: dict, ref: dict) -> list[str]:
+    """Every reason the reference run can't be shown beside the base run (empty if it can)."""
+    c = ref["config"]
+    problems = []
+    if c.get("status") != "complete":
+        problems.append(f"the reference run is not complete (status {c.get('status')})")
+    if c["model"]["role"] not in backends.API_MODELS:
+        problems.append(f"the --reference run is a {c['model']['role']} run, not one of {sorted(backends.API_MODELS)}")
+    problems += [f"the reference run differs from the base run in {what}: {x!r} vs {y!r}"
+                 for what, x, y in same_test_checks(base, ref) if x != y]
+    if ref["prompts_sha256"] != c["prompts_file"]["sha256"]:
+        problems.append("the reference run's prompts.jsonl no longer matches its config")
     return problems
 
 
@@ -156,8 +183,10 @@ def judge(d: str, a, b) -> str:
     return IMPROVED if better else REGRESSED
 
 
-def paired_bootstrap(rows_a: metrics.Rows, rows_b: metrics.Rows, n_boot: int, seed: int) -> dict:
-    """Intervals for fine-tuned − base on the headline metrics, resampling the same questions for both."""
+def paired_bootstrap(rows_a: metrics.Rows, rows_b: metrics.Rows, n_boot: int, seed: int,
+                     names: tuple[str, str] = ("base", "fine_tuned")) -> dict:
+    """Intervals for b − a (by default fine-tuned − base) on the headline metrics, resampling the same
+    questions for both. `names` are the keys the two runs' values are stored under."""
     ca, cb = rows_a.by_cluster(), rows_b.by_cluster()
     if set(ca) != set(cb):
         raise CompareError("the two runs cover different questions")
@@ -178,7 +207,7 @@ def paired_bootstrap(rows_a: metrics.Rows, rows_b: metrics.Rows, n_boot: int, se
                                                if whole_b["mean_signed_error_points"] is not None else None)
     for name, entry in result.items():
         d = HEADLINE_DIRECTION.get(name, HIGHER)
-        entry.update({"base": whole_a[name], "fine_tuned": whole_b[name], "direction": d,
+        entry.update({names[0]: whole_a[name], names[1]: whole_b[name], "direction": d,
                       "verdict": judge(d, whole_a[name], whole_b[name]),
                       "ci_excludes_zero": (entry["ci95"] is not None
                                            and (entry["ci95"][0] > 0 or entry["ci95"][1] < 0))})
@@ -202,25 +231,45 @@ def paired_outcomes(rows_a: metrics.Rows, rows_b: metrics.Rows) -> dict:
 
 # --------------------------------------------------------------------------- compare
 
-def compare(base_dir: Path, ft_dir: Path, n_boot: int = metrics.N_BOOT, seed: int = metrics.SEED) -> dict:
+def compare(base_dir: Path, ft_dir: Path, n_boot: int = metrics.N_BOOT, seed: int = metrics.SEED,
+            reference_dir: Path | None = None) -> dict:
     base, ft = load_run(base_dir), load_run(ft_dir)
     problems = check_compatible(base, ft)
+    ref = load_run(reference_dir) if reference_dir is not None else None
+    if ref is not None:
+        problems += check_reference(base, ref)
     if problems:
         raise CompareError("the runs can't be compared:\n  - " + "\n  - ".join(problems))
     cfg = base["config"]
-    ds = dataset.load(cfg["dataset"]["path"], expected_sha256=cfg["dataset"]["sha256"])
+    ds = dataset.load(run_eval.saved_dataset_path(cfg["dataset"]), expected_sha256=cfg["dataset"]["sha256"])
     f = cfg["selection"]["filters"]
     selection = dataset.select(ds, test_types=f["test_type"], topics=f["topic"], question_ids=f["question_id"])
     if selection.describe() != cfg["selection"]:
         raise CompareError("the selection rebuilt from the configs does not match the runs")
     messages = run_eval.read_prompts(base["dir"], cfg)
     check_same_prompts(messages, run_eval.read_prompts(ft["dir"], ft["config"]))
+    if ref is not None:
+        check_same_prompts(messages, run_eval.read_prompts(ref["dir"], ref["config"]))
 
     _, rows_a = rescore_run(ds, selection, base, messages)
     _, rows_b = rescore_run(ds, selection, ft, messages)
     ma, mb = metrics.compute(rows_a), metrics.compute(rows_b)
     warnings = warnings_for(base, ft)
-    for name, run, m in (("base", base, ma), ("fine-tuned", ft, mb)):
+    checked = [("base", base, ma), ("fine-tuned", ft, mb)]
+    reference = None
+    if ref is not None:
+        _, rows_c = rescore_run(ds, selection, ref, messages)
+        mc = metrics.compute(rows_c)
+        checked.append(("reference", ref, mc))
+        reference = {
+            "run": str(ref["dir"]), "model": ref["config"]["model"], "decoding": ref["config"]["decoding"],
+            "note": "a Claude model run through Claude Code on the same prompts, with different decoding (no temperature 0 or seed); "
+                    "a reference point, not a controlled comparison",
+            "vs_base": paired_bootstrap(rows_a, rows_c, n_boot, seed, names=("base", "reference")),
+            "vs_fine_tuned": paired_bootstrap(rows_b, rows_c, n_boot, seed, names=("fine_tuned", "reference")),
+            "metrics": mc,
+        }
+    for name, run, m in checked:
         saved = run["saved_metrics"]
         if saved is None or {k: saved.get(k) for k in COMPUTED_KEYS} != json.loads(json.dumps({k: m[k] for k in COMPUTED_KEYS})):
             warnings.append(f"the {name} run's saved metrics.json differs from re-scoring it with the current code; "
@@ -240,6 +289,7 @@ def compare(base_dir: Path, ft_dir: Path, n_boot: int = metrics.N_BOOT, seed: in
         "headline": paired_bootstrap(rows_a, rows_b, n_boot, seed),
         "paired_criterion_outcomes": paired_outcomes(rows_a, rows_b),
         "metrics": {"base": ma, "fine_tuned": mb},
+        **({"reference": reference} if reference is not None else {}),
         "not_yet_implemented": metrics.NOT_YET_IMPLEMENTED,
         "definitions": metrics.DEFINITIONS,
     }
@@ -280,6 +330,9 @@ def render(result: dict) -> str:
          f"{signed(e['estimate'])} " + (f"[{e['ci95'][0]:+.3f}, {e['ci95'][1]:+.3f}]" if e["ci95"] else "(no interval)"),
          e["verdict"], "yes" if e["ci_excludes_zero"] else "no"]
         for name, e in result["headline"].items()])
+
+    if "reference" in result:
+        lines += render_reference(result)
 
     lines += ["## Coverage and parsing failures", ""]
     fb, ff = mb["format"], mf["format"]
@@ -322,6 +375,32 @@ def render(result: dict) -> str:
     return "\n".join(lines)
 
 
+def ci_text(e: dict) -> str:
+    return f"{signed(e['estimate'])} " + (f"[{e['ci95'][0]:+.3f}, {e['ci95'][1]:+.3f}]" if e["ci95"] else "(no interval)")
+
+
+def render_reference(result: dict) -> list[str]:
+    ref = result["reference"]
+    vb, vf = ref["vs_base"], ref["vs_fine_tuned"]
+    label = ref["model"]["served_model"]
+    lines = [f"## Reference model: {label}", "",
+             f"> **Not a controlled comparison.** {ref['note'][:1].upper() + ref['note'][1:]}. Decoding: "
+             + ", ".join(f"{k}={v}" for k, v in ref["decoding"].items() if k != "note") + ".", "",
+             f"Differences are {label} − base and {label} − fine-tuned, with paired 95 % bootstrap intervals "
+             "over questions.", ""]
+    lines += report.table(["Metric", "Base", "Fine-tuned", label, "− base [95 % CI]", "− fine-tuned [95 % CI]"], [
+        [name, vb[name]["base"], vf[name]["fine_tuned"], vb[name]["reference"], ci_text(vb[name]), ci_text(vf[name])]
+        for name in vb])
+    m = ref["metrics"]
+    lines += report.table(["", label], [
+        ["Run folder", ref["run"]],
+        ["Criterion coverage (valid predictions)", m["criterion"]["coverage"]],
+        ["Format-compliant cases", m["format"]["format_compliant_cases"]],
+        ["Thinking present / truncated", f"{m['format']['thinking_present']} / {m['format']['truncated']}"],
+    ])
+    return lines
+
+
 def write(result: dict, out: Path) -> Path:
     run_eval.check_out_dir(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -340,13 +419,16 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base", required=True, help="the base model's run folder")
     p.add_argument("--fine-tuned", required=True, help="the fine-tuned model's run folder")
+    p.add_argument("--reference", help="optional: a Claude Code run folder (run_eval.py --model sonnet), "
+                                        "shown beside both as a reference point")
     p.add_argument("--out", required=True, help="folder for the comparison")
     p.add_argument("--n-boot", type=int, default=metrics.N_BOOT)
     p.add_argument("--boot-seed", type=int, default=metrics.SEED)
     args = p.parse_args(argv)
     try:
         run_eval.check_out_dir(Path(args.out))
-        result = compare(Path(args.base), Path(args.fine_tuned), n_boot=args.n_boot, seed=args.boot_seed)
+        result = compare(Path(args.base), Path(args.fine_tuned), n_boot=args.n_boot, seed=args.boot_seed,
+                         reference_dir=Path(args.reference) if args.reference else None)
         folder = write(result, Path(args.out))
     except (CompareError, run_eval.RunError, dataset.DatasetError, metrics.MetricsError) as exc:
         print(f"error: {exc}", file=sys.stderr)

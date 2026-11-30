@@ -37,6 +37,20 @@ python eval/run_eval.py --rescore <run folder>      # re-score saved replies wit
 python eval/run_eval.py --group A --model base --out ~/scratch/gradeai-eval/runs --endpoint http://localhost:8000/v1
 ```
 
+Claude Sonnet 5.5 as a reference point, through the Claude Code CLI (`claude -p`). It uses the Claude account `claude` is logged in to and that account's usage limits, with no API key, GPU or vLLM server. Each case is a fresh call with the eval's system message as the whole system prompt and no tools. Claude Code sets its own decoding (no temperature 0 or seed), so it is shown beside the two models, not as a paired test:
+
+```bash
+python eval/run_eval.py --model sonnet --out ~/scratch/gradeai-eval/runs
+python eval/compare.py --base <base run> --fine-tuned <fine-tuned run> --reference <sonnet run> --out ~/scratch/gradeai-eval/compare
+```
+
+Without a CLI login, the same grades can come from inside a Claude Code session. The session spawns the `gradeai-grader` subagent (defined in `~/.claude/agents/gradeai-grader.md`: model sonnet, no tools, the eval's system message as its system prompt) once per case, with the case's user message pasted exactly as the prompt. Then `import_grader.py` reads the saved subagent transcripts and writes a normal run folder. It checks that each grader had no tools and got its case's prompt byte for byte, and refuses missing or duplicate cases. Claude Code also adds its own context here (the hand-back instructions, the project's memory index, git status):
+
+```bash
+python eval/import_grader.py --transcripts ~/.claude/projects/<project>/<session id>/subagents --check
+python eval/import_grader.py --transcripts ~/.claude/projects/<project>/<session id>/subagents --out ~/scratch/gradeai-eval/runs
+```
+
 Filters: `--test-type`, `--topic`, `--question-id`. Output folders must be outside the repo, because they contain test-set text. If a run stops early (time limit, crash), start a new one: only runs with status `complete` can be compared or re-scored.
 
 ## Modules
@@ -49,7 +63,8 @@ Filters: `--test-type`, `--topic`, `--question-id`. Output folders must be outsi
 | `parse.py` | Parses the Markdown grade. Failed predictions are never turned into 0. |
 | `metrics.py` | All metrics, with paired-ready bootstrap intervals. |
 | `run_eval.py` | One run: prompts, replies, parsed grades, metrics, `summary.md`. |
-| `compare.py` | Base vs fine-tuned, after checking the runs are comparable. |
+| `compare.py` | Base vs fine-tuned, after checking the runs are comparable. `--reference` adds a Sonnet run beside them. |
+| `import_grader.py` | Turns `gradeai-grader` subagent transcripts into a Sonnet run folder. |
 | `report.py` | Writes `summary.md`. |
 | `jobs/` | SLURM job script and its preflight checks. |
 
