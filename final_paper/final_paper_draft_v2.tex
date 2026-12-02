@@ -471,7 +471,7 @@ In the prototype, the model returns, for each criterion, a level, points and a s
 % Source: app/gradeai/server/queue.ts (flag rule), src/lib/grading.ts (schema), src/lib/defaults.ts (threshold 70), src/components/ReviewModal.tsx (override log).
 \todo{}{Add a screenshot of the review screen (\file{figures/dashboard.png}).}
 
-Self-reported confidence from a fine-tuned model is a weak signal, so we also tested an agreement-based rule (\cref{sec:sc}).
+We also tested a rule that flags submissions when repeated grades disagree (\cref{sec:sc}).
 
 % \begin{figure}[t]\centering
 %   \includegraphics[width=0.9\linewidth]{figures/dashboard.png}
@@ -479,7 +479,7 @@ Self-reported confidence from a fine-tuned model is a weak signal, so we also te
 % \end{figure}
 
 \subsection{Flagging Inconsistent Grades Across Runs}\label{sec:sc}
-We graded each of the 101 submissions in Group B v4 five times with the \gradeai{} adapter (V2) at each of four temperatures (0, 0.3, 0.5, and 0.7). Higher temperatures allow more variation in the model's responses. For each submission, we kept the prompt fixed and used a different random seed for each of the five runs at a given temperature. We kept the original grade from the evaluation at temperature 0 and used the repeated runs to decide whether the submission needed TA review.
+We graded each of the 101 submissions in Group B five times with the \gradeai{} adapter (V2) at each of four temperatures (0, 0.3, 0.5, and 0.7). Higher temperatures allow more variation in the model's responses. For each submission, we kept the prompt fixed and used a different random seed for each of the five runs at a given temperature. We kept the original grade from the evaluation at temperature 0 and used the repeated runs to decide whether the submission needed TA review.
 
 At each temperature, we compared the five runs one rubric criterion at a time. We flagged the submission if two valid predictions differed in either the level or the points awarded. For example, if four runs gave full credit for the inductive step and one gave partial credit, we flagged the submission. We excluded invalid predictions (for example, a reply that could not be parsed), so a criterion needed at least two valid predictions to trigger a flag. Our targets were to flag at most 20\% of submissions and to see a grading error rate at least twice as high in flagged submissions as in unflagged submissions. \Cref{sec:res_triage} reports how often this rule flagged submissions and how many of those submissions contained a grading error.
 % Source: Slurm job 6696570 (~/gradeai-groupb-temp: config.json; flag rule in analyze_groupb_temperature.py).
@@ -573,7 +573,7 @@ Three cautions apply. First, the audit was AI-assisted, and human decisions cove
 \small
 \begin{tabular}{lccc}
 \toprule
-Model & Group A (40) & Group B v4 (101) & Format compliance, A / B (\%)\\
+Model & Group A (40) & Group B (101) & Format compliance, A / B (\%)\\
 \midrule
 Base Qwen3.8-27B, zero-shot & 81.4 (0.872) & 88.0 (0.937) & 95.0 / 97.0\\
 Knowledge adapter (V1) & 75.2 (0.733) & 77.5 (0.755) & 100 / 100\\
@@ -594,7 +594,7 @@ The smaller gain on Group B has two likely causes. Its questions and rubrics are
 \subsection{Invariance and Robustness (RQ3)}\label{sec:res_rq3}
 \begin{table*}[t]
 \centering
-\caption{Relation tests on the Group B v4 variants: pairs or groups that pass (strict).}
+\caption{Relation tests on the Group B variants: pairs or groups that pass (strict).}
 \label{tab:rq3}
 \small
 \begin{tabular}{lccc}
@@ -613,7 +613,7 @@ Robustness (12 pairs) & grade not raised above parent & 12 / 12 & 12 / 12\\
 \Cref{tab:rq3} shows a mixed picture, on small samples. The adapter notices every removed step or added error (13 of 13 sensitivity pairs, against 9 for the base model; paired CI for the difference $[+7, +56]$ points), and like the base model it never raises a grade because of an embedded instruction or stuffed keywords. It is not more consistent, though: it keeps the same levels across all paraphrases in only 3 of 7 groups and across typo and grammar variants in 8 of 10 pairs, one fewer than the base model in each case. Neither model reaches the 90\% paraphrase target. With 7 to 13 pairs per test, none of these differences except sensitivity is significant.
 
 \subsection{Ablation (RQ4, RQ5)}\label{sec:res_rq4}
-All numbers in this subsection are strict exact criterion agreement with the reference labels, on Group A (40 cases, 129 criteria) and on Group B v4 (101 cases, 324 criteria), with \texttt{eval-prompt-v3}.
+All numbers in this subsection are strict exact criterion agreement with the reference labels, on Group A (40 cases, 129 criteria) and on Group B (101 cases, 324 criteria), with \texttt{eval-prompt-v3}.
 
 \paragraph{Knowledge vs.\ grading stage.}
 \Cref{tab:rq4} shows that the grading stage does almost all of the work. Trained on its own from the base model (V4), it raises Group A agreement from 81.4\% to 95.3\% (paired 95\% CI for the gain $[+6.4, +21.5]$ points), the same score as the full adapter. On Group B, V4 and V2 are within one point of each other (293 and 296 of 324 criteria), and neither gain over the base model is significant on that set (both paired intervals include 0).
@@ -627,7 +627,7 @@ The knowledge adapter alone (V1) is worse than the base model on both sets, sign
 \small
 \begin{tabular}{@{}lcc@{}}
 \toprule
-Configuration & Group A & Group B v4\\
+Configuration & Group A & Group B\\
 \midrule
 Base (zero-shot, B1) & 81.4 & 88.0\\
 Knowledge adapter only (V1) & 75.2 & 77.5\\
@@ -684,7 +684,7 @@ The evaluation prompt has an output-format block that the training prompts lack 
 % Source: Fir jobs 6262009 (A) and 6466681 (B), FT_ONLY runs from branch feature/eval-prompt-train-v1.
 
 \subsection{Triage Efficacy (RQ6)}\label{sec:res_triage}
-At temperature 0.3, the strict rule flagged 16 of the 101 submissions for TA review (15.8\%). The model's original grade disagreed with the reference label on at least one rubric criterion in 12 of the 16 flagged submissions (75\%) and in 14 of the 85 unflagged submissions (16.5\%). Grading errors were 4.6 times as common in the flagged group. The rule met both targets in \cref{sec:sc} on this dataset, though it caught only 12 of the 26 submissions with a grading error (46\%).
+At temperature 0.3, the rule flagged 16 of the 101 submissions for TA review (15.8\%). The original grades come from a separate run of the same adapter, which matched the reference labels on 295 of 324 criteria. The model's original grade disagreed with the reference label on at least one rubric criterion in 12 of the 16 flagged submissions (75\%) and in 14 of the 85 unflagged submissions (16.5\%). Grading errors were 4.6 times as common in the flagged group. The rule met both targets in \cref{sec:sc} on this dataset, though it caught only 12 of the 26 submissions with a grading error (46\%).
 
 Temperature 0.3 gave the best balance between catching errors and keeping the review workload low (\cref{tab:rq_temps}). At temperature 0, the five runs produced nearly identical grades, and the rule flagged only one submission. At both 0.5 and 0.7, the number rose to 25 submissions (24.8\%), above the 20\% target, while the error ratio fell to 3.5. Grades also varied more on criteria the model had originally scored correctly. The rule flagged 9 such criteria at 0.3, compared with 23 at 0.5 and 19 at 0.7.
 
@@ -692,7 +692,7 @@ Repeated grading can miss errors when the model gives the same grade each time. 
 
 \begin{table}[!htb]
 \centering
-\caption{The strict flagging rule (\cref{sec:sc}) at temperature 0.3 on Group B v4.}
+\caption{The flagging rule (\cref{sec:sc}) at temperature 0.3 on Group B.}
 \label{tab:rq_triage}
 \small
 \begin{tabular}{lccc}
@@ -710,15 +710,16 @@ Flagged (TA review) & 16 (15.8) & 25.0 & 46.2\\
 
 \begin{table}[!htb]
 \centering
-\caption{The strict flagging rule at each temperature on Group B v4.}
+\caption{The flagging rule at each temperature on Group B.}
 \label{tab:rq_temps}
 \small
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{2.8pt}
 \begin{tabular}{cccccc}
 \toprule
-Temp. & Flagged & Errors & Correct & Wrong (\%), & Ratio\\
- & & caught & flagged & flagged / & (95\% CI)\\
- & & (/26) & (/295) & unflagged & \\
+Temp. & Flagged & Error & Correct & Wrong (\%), & Ratio\\
+ & & submissions & criteria & flagged / & (95\% CI)\\
+ & & caught & flagged & unflagged & \\
+ & & (/26) & (/295) & & \\
 \midrule
 0 & 1 (1.0\%) & 1 & 0 & 100 / 25.0 & --\\
 \textbf{0.3} & \textbf{16 (15.8\%)} & \textbf{12} & \textbf{9} & \textbf{75.0 / 16.5} & \textbf{4.6 (2.8--9.1)}\\
@@ -763,7 +764,7 @@ We disclose the following uses of AI tools. (i) Qwen3.8-27B (and, in early runs,
   \item \textbf{Synthetic answers are not student answers.} Grade-first answers make mistakes in parts that nothing else depends on, at most three at a time. Real students' errors often cascade (a wrong hypothesis that the step then uses), and the training data deliberately avoids such answers because their grade is undefined without a decision on how errors propagate. The model may grade them less well.
   \item \textbf{Teacher and base model are the same model.} Qwen3.8-27B wrote the references, rewrites and reasons and is also the base model, so the data shares the base model's style and blind spots, and the teacher's mistakes are the kind the base model already makes.
   \item \textbf{Labels are not TA-verified.} Group A labels were audited with AI assistance. Group B labels were drafted by Claude and reviewed by our team with AI assistance. No set has been independently verified by a TA or frozen.
-  \item \textbf{Flagging was tested on one dataset.} We chose temperature 0.3 after comparing all four temperatures on the same 101 submissions, so its results may be slightly optimistic. The rule cannot catch an error that the model repeats in every run. At the three temperatures above zero, it never flagged 13 of the 29 incorrect criteria.
+  \item \textbf{Flagging was tested on one dataset.} We chose temperature 0.3 after comparing all four temperatures on the same 101 submissions, so its results may be slightly optimistic. The rule cannot catch an error that the model repeats in every run. At the three temperatures above zero, it never flagged 13 of the 29 incorrect criteria. We tested the rule only with the evaluation prompt, not with the prompt used by the \gradeai{} app.
   \item \textbf{Code checks are finite.} Expressions and DFAs are tested on strings up to length 10, and closed forms at a few values of $n$; every claim checked has a standard proof, but the checks are not proofs.
   \item \textbf{Rubric edge cases.} The audit found one inversion in the recurrence rubrics: one substitution with a correct general form scores below two substitutions with none. It should be fixed in the training seeds.
   \item \textbf{Generation artefacts.} Some answers keep traces of the construction, such as a part starting with ``Next,'' after an omitted part, which may hint at the missing part.

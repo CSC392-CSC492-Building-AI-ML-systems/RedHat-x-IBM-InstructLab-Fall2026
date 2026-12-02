@@ -2,7 +2,7 @@
 
 Runs the test set against the base model and the fine-tuned model with identical prompts and decoding settings, parses each criterion-level grade, scores it against the labels, and compares the two models. Part of milestone 7.
 
-> **All results are provisional.** Group B v4, the default, holds the 60 v3 cases and 41 added cases. The labels of the added cases are AI-drafted and AI-reviewed, not independently verified by a human. The Group B v3 labels are AI-drafted and human-reviewed, but not independently TA-verified or frozen. The Group A labels (final v1) are teacher-model generated and checked in an AI-assisted audit, with human decisions on 4 cases, but not independently human-verified or frozen. Every output file says which labels it was scored against.
+> **All results are provisional.** Group B v4, the default, holds the 60 v3 cases and 41 added cases. The labels of the added cases were drafted by AI and reviewed by the team with AI assistance. The status text in the dataset file does not record this review. No TA has verified them. The Group B v3 labels are AI-drafted and human-reviewed, but not independently TA-verified or frozen. The Group A labels (final v1) are teacher-model generated and checked in an AI-assisted audit, with human decisions on 4 cases, but not independently human-verified or frozen. Every output file says which labels it was scored against.
 
 ## Test sets
 
