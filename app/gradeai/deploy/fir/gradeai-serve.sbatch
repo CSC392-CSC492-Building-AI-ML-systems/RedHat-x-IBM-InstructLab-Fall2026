@@ -22,13 +22,38 @@ source "${VLLM_VENV:-$G/vllm_env}/bin/activate"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1   # weights come from disk only
 export PYTHONUNBUFFERED=1                          # vLLM's messages reach the log as they happen
 
-# Some Fir nodes have broken CUDA even when nvidia-smi looks fine (as jobs/generate_data.sh notes).
-# Check before spending 15+ minutes starting vLLM.
-nvidia-smi -L || true
-if ! python -c "import torch, sys; ok = torch.cuda.is_available(); print('CUDA OK:', ok, torch.cuda.get_device_name(0) if ok else ''); sys.exit(0 if ok else 1)"; then
+# Some Fir nodes have a GPU that can't be used: broken CUDA (as jobs/generate_data.sh notes), or
+# memory still held by another process. Check by actually using the GPU, before spending 15+
+# minutes starting vLLM, and keep later jobs off such a node.
+nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader || true
+set +e
+python - <<'GPUCHECK'
+import sys
+from importlib.metadata import version
+import torch
+try:
+    v = version('vllm')
+except Exception:
+    v = '?'
+if not torch.cuda.is_available():
+    print('GPU check: CUDA reports no usable GPU')
+    sys.exit(3)
+try:
+    free, total = torch.cuda.mem_get_info()     # creates a CUDA context, so a full GPU fails here
+except Exception as e:
+    print('GPU check: cannot use the GPU:', str(e).splitlines()[0][:200])
+    sys.exit(3)
+gib = 2 ** 30
+print(f'GPU check: {torch.cuda.get_device_name(0)}, {free / gib:.1f} of {total / gib:.1f} GiB free, vLLM {v}')
+sys.exit(0 if free >= 0.95 * total else 4)
+GPUCHECK
+rc=$?
+set -e
+if (( rc != 0 )); then
   NODE="${SLURMD_NODENAME:-$(hostname -s)}"
   echo "$NODE" >> "$G/bad-nodes"   # fir-ctl.sh start keeps later jobs off this node
-  echo "ERROR: CUDA doesn't work on node $NODE (GPU not usable). Later GradeAI jobs will avoid this node."
+  if (( rc == 4 )); then why="its GPU memory is already in use by another process"; else why="GPU not usable"; fi
+  echo "ERROR: CUDA doesn't work on node $NODE ($why). Later GradeAI jobs will avoid this node."
   exit 1
 fi
 

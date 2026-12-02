@@ -10,9 +10,10 @@ set -euo pipefail
 G="${GRADEAI_HOME:-$HOME/gradeai}"
 NAME=gradeai-serve
 
-# Nodes whose GPU didn't work: two from the team's jobs/generate_data.sh, one from GradeAI job 6722915,
+# Nodes whose GPU didn't work: two from the team's jobs/generate_data.sh, fc10610 (GradeAI job 6722915,
+# no usable GPU) and fc10512 (job 7426149, out of GPU memory before loading anything),
 # plus any the model job finds itself (it adds them to ~/gradeai/bad-nodes).
-KNOWN_BAD="fc10515 fc10518 fc10610"
+KNOWN_BAD="fc10512 fc10515 fc10518 fc10610"
 exclude_list() { { tr ' ' '\n' <<<"$KNOWN_BAD"; cat "$G/bad-nodes" 2>/dev/null || true; } | grep -E '^[A-Za-z0-9-]+$' | sort -u | paste -sd, -; }
 
 newest() { squeue -h -u "$USER" -n "$NAME" -o '%i|%T|%N|%r' 2>/dev/null | sort -t'|' -k1,1n | tail -n 1; }
@@ -86,6 +87,7 @@ case "${1:-status}" in
     sacct -j "$j" -X -n -P -o State,ExitCode,Elapsed 2>/dev/null | head -n 1 | awk -F'|' '{print "Slurm: " $1 ", exit code " $2 ", ran " $3}' || true
     f="$G/logs/$NAME-$j.out"
     if [[ -f "$f" ]]; then
+      grep -m1 "^GPU check:" "$f" | cut -c1-200 || true
       grep -E "Error|ERROR|Traceback|Killed|out of memory|OutOfMemory|Disk quota|No space left|without the API key|Model is ready" "$f" \
         | grep -v NVML | tail -n 12 | cut -c1-300 || true
       echo "Full log on Fir: $f"
