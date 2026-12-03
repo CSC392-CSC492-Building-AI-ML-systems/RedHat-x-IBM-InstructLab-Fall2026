@@ -433,6 +433,32 @@ def fig_level_mix():
     save("10_level_mix", s)
 
 
+def fig_data_compare():
+    """Grade spread in the seeds, the largest teacher-graded set (v6) and the grade-first data.
+    Numbers are Table 2 of the paper (stats.json from tools/data_stats.py)."""
+    order = ["full", "partial", "minimal", "none"]
+    sets = [  # name, criteria, % per level, % of answers with full marks
+        ("Our seeds", 155, {"full": 41.9, "partial": 22.6, "minimal": 16.1, "none": 19.4}, 16.7),
+        ("Teacher graded (v6)", 6663, {"full": 72.8, "partial": 14.1, "minimal": 10.7, "none": 2.4}, 61.6),
+        ("Grade-first", 6317, {"full": 55.0, "partial": 10.8, "minimal": 15.3, "none": 18.9}, 21.7),
+    ]
+    s = Svg(624, 134)  # title and subtitle go in the LaTeX caption
+    s.text(130, 10, "Level of every criterion", 8.5, fill=MUTE)
+    s.text(500, 10, "Criteria", 8.5, "end", fill=MUTE)
+    s.text(578, 10, "Full-mark answers", 8.5, "middle", fill=MUTE)
+    y = 20
+    for nm, n, c, fm in sets:
+        s.text(0, y + 13, nm, 10)
+        stacked_row(s, 130, y, 330, 19, c, order)
+        s.text(500, y + 13, f"{n:,}", 8.5, "end", fill=MUTE)
+        s.text(578, y + 13, f"{fm:.1f}%", 10, "middle", weight="bold",
+               fill=LVCOL["none"] if nm.startswith("Teacher") else INK)
+        y += 28
+    legend(s, 130, y + 14, [("Full", LVCOL["full"], "bar"), ("Partial", LVCOL["partial"], "bar"),
+                            ("Minimal", LVCOL["minimal"], "bar"), ("None", LVCOL["none"], "bar")])
+    save("23_data_compare", s)
+
+
 def fig_length():
     rows, answer = load_training()
     g = {}
@@ -897,7 +923,7 @@ def fig_sankey():
 
 
 ALL = [fig_forest, fig_verdict, fig_ablation_bars, fig_dumbbell, fig_tiles, fig_pips, fig_topics,
-       fig_training_time, fig_training_levels, fig_level_mix, fig_length, fig_prompt_tradeoff, fig_audit,
+       fig_training_time, fig_training_levels, fig_level_mix, fig_data_compare, fig_length, fig_prompt_tradeoff, fig_audit,
        fig_testtype_b, fig_funnel, fig_redpen, fig_subway, fig_heatmap, fig_sunburst, fig_ridgeline,
        fig_scatter, fig_radar, fig_sankey]
 
