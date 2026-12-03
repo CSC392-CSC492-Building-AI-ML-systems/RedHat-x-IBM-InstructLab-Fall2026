@@ -398,18 +398,15 @@ def fig_training_levels():
             by.setdefault(r["topic"], {}).setdefault(v, 0)
             by[r["topic"]][v] += 1
     order = ["full", "partial", "minimal", "none"]
-    s = Svg(624, 290)
-    s.text(0, 14, "Target levels in the grade-first training data, by topic", 12, weight="bold")
-    s.text(0, 29, f"Every criterion of every training answer ({len(rows):,} answers). Levels are chosen by code before"
-           " the answer is written.", 9.5, fill=MUTE)
+    s = Svg(624, 262)  # title and subtitle go in the LaTeX caption
     topics = sorted(by, key=lambda t: by[t].get("full", 0) / sum(by[t].values()))
-    y = 48
+    y = 20
     for t in topics:
         s.text(0, y + 12, TOPIC_NAMES[t], 10)
         n = stacked_row(s, 140, y, 430, 17, by[t], order)
         s.text(578, y + 12, f"{n}", 8.5, fill=MUTE)
         y += 25
-    s.text(578, 44, "criteria", 8, fill=MUTE)
+    s.text(578, 16, "criteria", 8, fill=MUTE)
     legend(s, 140, y + 16, [("Full", LVCOL["full"], "bar"), ("Partial", LVCOL["partial"], "bar"),
                             ("Minimal", LVCOL["minimal"], "bar"), ("None", LVCOL["none"], "bar")])
     save("09_training_levels_by_topic", s)
@@ -422,13 +419,10 @@ def fig_level_mix():
         for v in json.loads(r["target_json"]).values():
             tr[v] = tr.get(v, 0) + 1
     sets = [("Training data", tr), ("Group A test set", {k.lower(): v[0] for k, v in LEVEL_A.items()}),
-            ("Group B v4 test set", {k.lower(): v[0] for k, v in LEVEL_B.items()})]
+            ("Group B test set", {k.lower(): v[0] for k, v in LEVEL_B.items()})]
     order = ["full", "partial", "minimal", "none"]
-    s = Svg(624, 150)
-    s.text(0, 14, "Mix of correct levels: training data vs the two test sets", 12, weight="bold")
-    s.text(0, 29, "Full credit is about half of every set. Group A has more none criteria, Group B more partial ones.",
-           9.5, fill=MUTE)
-    y = 46
+    s = Svg(624, 122)  # title and subtitle go in the LaTeX caption
+    y = 18
     for nm, c in sets:
         s.text(0, y + 13, nm, 10)
         n = stacked_row(s, 130, y, 440, 19, c, order)
@@ -596,9 +590,6 @@ h1{font-size:15px;margin:0 0 2px}.sub{font-size:11.5px;color:#5f6368;margin-bott
 .ar{font-size:22px;color:#1f5fbf;line-height:1}
 </style>
 <div class="wrap">
-<h1>Grade first, then write: one real pair from the training data</h1>
-<div class="sub">induction_simple_01, answers a02 (reference) and a22. Code chooses the target level for each criterion; the teacher
-then rewrites only the lines that criterion depends on. Unchanged lines are shortened here.</div>
 <div class="row">
 <div class="pg"><div class="hd"><span>Reference answer</span><span>10 / 10</span></div>
 <div class="crit"><div class="code">We define the predicate P(n) as:<br>&nbsp;&nbsp;3 divides 4^n - 1.<br>Base case: We verify P(0).<br>4^0 - 1 = 1 - 1 = 0.<br>Since 0 = 3 * 0, P(0) is true.</div><span class="g ok">C1 full 3/3</span></div>
@@ -613,7 +604,7 @@ then rewrites only the lines that criterion depends on. Unchanged lines are shor
 </div></div>
 <div class="sub" style="margin-top:8px">Teacher's reason for C1: "The student checks n = 1 instead of the required base case n = 0."</div>
 </div>"""
-    save("16_grade_first_example", None, body, 760, 330)
+    save("16_grade_first_example", None, body, 760, 278)
 
 
 def fig_subway():

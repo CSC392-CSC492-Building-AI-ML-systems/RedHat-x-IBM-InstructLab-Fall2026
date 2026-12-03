@@ -142,7 +142,7 @@ Grading such work is (i) labour-intensive, so feedback is slow in large classes;
 
 \paragraph{The privacy paradox.}
 General-purpose LLMs are an obvious way to reduce the labour, but sending ungraded student work to a commercial API is not permitted. An open-weights model on university-controlled hardware avoids the disclosure, but a model small enough to run there is a weaker grader out of the box, and recent studies find that even strong LLMs often disagree with TAs on rubric items in proof-based courses~\cite{mahinpei2026tas}.
-\todo{}{Add our own zero-shot baseline numbers from \cref{sec:results} here once they exist, or keep this sentence as the motivation.}
+In our own tests, the base Qwen3.8-27B without fine-tuning agrees with the reference labels on 81.4\% of rubric criteria for new answers to our training questions and on 88.0\% for new questions, and on the first set it gets only 5 of 14 \lvl{partial} criteria right (\cref{sec:res_rq2}).
 
 \paragraph{The data problem.}
 Fine-tuning needs graded student answers, and we cannot use real student work for training. InstructLab~\cite{instructlab} addresses exactly this situation: its LAB method~\cite{sudalairaj2024lab} lets a teacher model expand a small taxonomy of hand-written seed examples into a synthetic training set. A grading example, however, is unusual training data. The rubric must stay exactly as written, the answers must span every level of every criterion, and the label must be \emph{correct}, because a wrong grade in a seed or a generated example is learned as the right one. We found that InstructLab's default skills pipeline meets none of these requirements for our task (\cref{sec:default}). Most of this project went into building a generation pipeline that does.
@@ -260,6 +260,32 @@ Our first fix (\file{tools/make_fixed_rubric_pipeline.py}) keeps each seed's con
 % v5/v6 teacher: folder names data/combined/qwen3-30b-v5 and -v6.
 \todo{}{Confirm the v5/v6 teacher from the \texttt{Teacher:} line of their generation logs, cite its model card and remove the \texttt{\textbackslash ph}.}
 
+\begin{table}[t]
+\centering
+\caption{Grades in the seeds, in the largest teacher-graded set and in the combined grade-first data.}
+\label{tab:dist}
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Seeds & Teacher-graded & Grade-first\\
+ & & (v6) & (v1 + v2)\\
+\midrule
+Graded answers & 48 & 2,083 & 1,952\\
+Answers with full marks & 16.7\% & 61.6\% & 21.7\%\\
+Answers with 0 & 4.2\% & 0.0\% & 7.3\%\\
+Mean grade (\% of max.) & 60.0\% & 84.3\% & 65.5\%\\
+\midrule
+Criteria & 155 & 6,663 & 6,317\\
+\quad at \lvl{full} & 41.9\% & 72.8\% & 55.0\%\\
+\quad at \lvl{partial} & 22.6\% & 14.1\% & 10.8\%\\
+\quad at \lvl{minimal} & 16.1\% & 10.7\% & 15.3\%\\
+\quad at \lvl{none} & 19.4\% & 2.4\% & 18.9\%\\
+\bottomrule
+\end{tabular}
+% Source: stats.json from tools/data_stats.py for data/combined/qwen3-30b-v6 and data/combined/grade_first_v2
+% (grading_overall and levels; the seeds block of the latter covers the 48 grading seeds).
+\end{table}
+
 \subsection{Grade-First Generation}\label{sec:gradefirst}
 Grade-first generation reverses the usual order: \emph{the grade of every answer is decided before the answer is written}, by code, and the answer is then built to have exactly that grade. The teacher writes text, and its judgements can only reject a rewrite, never change a label. We implemented it as five custom blocks (\file{tools/grade_first_blocks.py}) that run inside \texttt{ilab data generate}, so InstructLab still validates the taxonomy, talks to the teacher, checkpoints and mixes the results into its training files; a small launcher registers the blocks, because \ilab{} cannot load them from a file. An earlier standalone script (\file{tools/gen_answers.py}) produced the data of run~4 in \cref{tab:runs}. The teacher was Qwen3.8-27B, the same model we fine-tune (\cref{sec:limits}), with thinking disabled. \Cref{fig:gradefirst} shows the steps for one question.
 % Source: the "Teacher:" line of the Fir logs sdg-4050379, sdg-4058312, sdg-4067836 and sdg-4082000 (models/Qwen3.8-27B).
@@ -297,7 +323,14 @@ Code chooses the level of every criterion of every answer. Parts of a proof depe
 % Source: tools/gen_answers.py (SAFE_PARTS, STYLES, TRICKS), tools/grade_first_extras.py (plan, scenarios_for, EXTRA_SAFE);
 % missing levels: stats.json of data/combined/grade_first_v2.
 
-\paragraph{Step 3: building the answer.}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/options/16_grade_first_example.pdf}
+\caption{Grade first, then write: one real pair from the training data (simple induction). Code sets C1 to \lvl{minimal} before any text is written; the teacher then rewrites only the base case. Unchanged lines are shortened here.}
+\label{fig:gfexample}
+\end{figure*}
+
+\paragraph{Step 3: building the answer.} \Cref{fig:gfexample} shows one real pair.
 \lvl{full} parts are copied from the reference, and a \lvl{none} part is left out (or, where the rubric names a wrong alternative, sometimes written as that alternative). Every other off part is rewritten by the teacher, which sees the whole answer, the criterion and the exact text of the target level, and is told to change only that part, add no error another criterion would penalise and not hint that anything is wrong (\cref{app:prompts}). Each rewrite then gets a \emph{level check}: at temperature 0, the teacher answers (A) does the answer still do everything the \lvl{full} level asks for, and (B) does the target level's description fit. A ``yes'' to A means the mistake is missing, so the part is rewritten again (up to four tries) or the answer is dropped. B is advisory. In a test run that required both, B alone rejected 88 of 101 rewrites, mostly at levels that do fit the rubric (a circular hypothesis, a single substitution), and whole levels disappeared from the data. A rewrite that never gets a ``yes'' to B is kept and marked \emph{unconfirmed}; in the full runs, 120 of 1,329 kept rewrites (9.0\%) are unconfirmed.
 % Source: "level check" lines and review files of the Fir logs sdg-4058312 (A and B required), sdg-4067836 and sdg-4082000 (A required, B advisory).
 
@@ -317,31 +350,17 @@ After three test runs, each reviewed by hand before the next, two full runs on 1
 % Source: test_set/groupA_40_final.json (training_overlap_check.reference); manifest of data/combined/grade_first_v2.
 \todo{}{Explain the step from 1,952 combined grade-first answers to the 1,888 in \file{stage2_v2clean_2026-11-15} (its \file{manifest.json} and the \file{prepare_data.py} log), say what the 60 earlier answers are, and add the number of knowledge examples.}
 
-\begin{table}[t]
+\Cref{fig:trainlevels} shows the target levels in the grade-first data by topic. Every topic has a sizeable share of flawed answers.
+
+\begin{figure*}[t]
 \centering
-\caption{Grades in the seeds, in the largest teacher-graded set and in the combined grade-first data.}
-\label{tab:dist}
-\small
-\begin{tabular}{@{}lrrr@{}}
-\toprule
- & Seeds & Teacher-graded & Grade-first\\
- & & (v6) & (v1 + v2)\\
-\midrule
-Graded answers & 48 & 2,083 & 1,952\\
-Answers with full marks & 16.7\% & 61.6\% & 21.7\%\\
-Answers with 0 & 4.2\% & 0.0\% & 7.3\%\\
-Mean grade (\% of max.) & 60.0\% & 84.3\% & 65.5\%\\
-\midrule
-Criteria & 155 & 6,663 & 6,317\\
-\quad at \lvl{full} & 41.9\% & 72.8\% & 55.0\%\\
-\quad at \lvl{partial} & 22.6\% & 14.1\% & 10.8\%\\
-\quad at \lvl{minimal} & 16.1\% & 10.7\% & 15.3\%\\
-\quad at \lvl{none} & 19.4\% & 2.4\% & 18.9\%\\
-\bottomrule
-\end{tabular}
-% Source: stats.json from tools/data_stats.py for data/combined/qwen3-30b-v6 and data/combined/grade_first_v2
-% (grading_overall and levels; the seeds block of the latter covers the 48 grading seeds).
-\end{table}
+\includegraphics[width=0.8\linewidth]{figures/options/09_training_levels_by_topic.pdf}
+\par\medskip
+\includegraphics[width=0.8\linewidth]{figures/options/10_level_mix.pdf}
+\caption{Top: target levels of every criterion in the 1,952 combined grade-first answers, by topic, chosen by code before the answer is written. Bottom: the mix of reference levels in the training data and the two test sets. Full credit is about half of every set; Group A has more \lvl{none} criteria and Group B more \lvl{partial} ones.}
+\label{fig:trainlevels}\label{fig:levelmix}
+\end{figure*}
+
 
 \subsection{LoRA Fine-Tuning and Output Format}\label{sec:lora}\label{sec:schema}
 The base model is Qwen3.8-27B~\cite{qwen38}. We fine-tune its language layers with LoRA~\cite{hu2022lora} using Unsloth~\cite{unsloth} and TRL~\cite{trl} (\file{training/train_lora.py}): rank 16 and $\alpha=16$ on the attention and MLP projections of the 16-bit model (116.7M trainable parameters, 0.42\%), at most 4,096 tokens, 2 epochs, learning rate $2\times10^{-4}$ and an effective batch size of 4, with the loss on the assistant's reply only. Following LAB's phased training, stage~1 trains the adapter on the knowledge data (8,862 steps, 5\,h\,44\,min on one H100) and stage~2 continues it on the grading data (2,048 steps, 1\,h\,41\,min). We did not use InstructLab's own trainer: its default FSDP backend crashed on this model, and its default LoRA targets would skip the 48 linear-attention layers.
@@ -384,10 +403,10 @@ At each temperature, we compared the five runs one rubric criterion at a time. W
   \item[RQ2] \emph{Criterion-level accuracy.} Does fine-tuning on the generated data increase per-criterion agreement with the reference labels over the base model? (Target: $\ge 80\%$.)
   \item[RQ3] \emph{Invariance and robustness.} Does the model keep its grade when an answer is paraphrased or has typos and grammar mistakes, lower it when a step is removed or an error added, and ignore embedded instructions? (Target: $\ge 90\%$ paraphrase consistency.)
   \item[RQ4] \emph{Ablation.} What do the knowledge stage and the grading stage each contribute, and how does grade-first data compare with fixed-rubric data?
-  \item[RQ5] \emph{Generation method.} Does the InstructLab pipeline produce better training data than generating it directly with a frontier model such as Claude Opus 5.5?
+  \item[RQ5] \emph{Frontier model.} How close does the adapter come to a frontier model, Claude Sonnet 5.5, grading the same prompts directly?
   \item[RQ6] \emph{Triage.} Does the flagging rule of \cref{sec:sc} concentrate errors in the flagged submissions?
 \end{description}
-RQ1 is answered in \cref{sec:res_data}, RQ2--RQ4 in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4}. RQ6 is answered in \cref{sec:res_triage}, and RQ5 has no result yet.
+RQ1 is answered in \cref{sec:res_data}, RQ2--RQ4 in \cref{sec:res_rq2,sec:res_rq3,sec:res_rq4}, RQ5 at the end of \cref{sec:res_rq2}, and RQ6 in \cref{sec:res_triage}.
 
 \subsection{Test Sets}\label{sec:testset}
 Both test sets are kept out of generation and training, pinned by SHA-256 hash, and given to the model only through the evaluation suite, which refuses to run on a file with the wrong hash.
@@ -401,9 +420,11 @@ Group B contains 101 submissions for 32 new questions with new rubrics. The set 
 Forty cases whose questions and rubrics are the training seeds and whose answers are new. They were selected on 16 November 2026 from a separate grade-first run (454 candidate answers for the 48 seed questions), after excluding 12 answers that duplicate training answers, 24 unconfirmed answers, 18 flagged near-duplicates and 5 answers that form minimal pairs with training answers, which left a pool of 419. The 40 cases are five per topic, each from a different question, and cover all four levels, both maximum totals (31 out of 10 and 9 out of 13), 8 whole-answer scenarios and 8 answers with embedded instructions. No case is an exact or normalised duplicate of any of the 1,948 training answers or reaches the near-duplicate threshold (a token-level similarity of 0.85 with the nearest training answer to the same question). Each case is given to the model with its own question's general rules. Group A measures how well the model grades new answers to familiar questions; Group B measures transfer to new questions and rubrics.
 % Source: test_set/groupA_40_final.json (selection, training_overlap_check, source).
 
+The bottom panel of \cref{fig:trainlevels} compares the reference levels of the two test sets with the training data.
+
+
 \subsection{Baselines and Ablation Variants}
-(B1) the base Qwen3.8-27B, zero-shot, with exactly the evaluation prompt the adapter gets; (V1) the knowledge-only adapter (stage~1); (V2) the full adapter (stage~1 then stage~2 on grade-first data); (V3) stage~1 then stage~2 on teacher-graded data, in three versions; and (V4) the grading stage alone, trained from the base model on V2's data without stage~1. For the data comparison we also trained two smaller grade-first adapters (\cref{tab:runs}). All of them use the same LoRA settings (\cref{sec:lora}).
-\todo{}{No adapter was trained on data generated directly with a frontier model, so RQ5 has no result. Drop RQ5 or reword it.}
+(B1) the base Qwen3.8-27B, zero-shot, with exactly the evaluation prompt the adapter gets; (V1) the knowledge-only adapter (stage~1); (V2) the full adapter (stage~1 then stage~2 on grade-first data); (V3) stage~1 then stage~2 on teacher-graded data, in three versions; and (V4) the grading stage alone, trained from the base model on V2's data without stage~1. For the data comparison we also trained two smaller grade-first adapters (\cref{tab:runs}). All of them use the same LoRA settings (\cref{sec:lora}). As a reference for RQ5 we also run (B2) Claude Sonnet 5.5 on the same prompts; it is not a controlled comparison, because its decoding cannot be fixed (\cref{sec:res_rq2}).
 
 \subsection{Evaluation Protocol and Metrics}
 The evaluation suite (\file{eval/}) sends each case's question, rubric, rules and answer to the base model and to the fine-tuned model with the same prompt (template \texttt{eval-prompt-v3}, \cref{app:prompt}) and the same decoding (temperature 0, at most 2,048 tokens, one attempt per case; a failed request is recorded, never retried). The comparison script refuses to compare two runs unless their dataset, template, decoding settings and saved prompts are byte-identical, and a leak guard checks that no held-out field (labels, IDs, provenance) appears in any prompt. The prompt includes an output-format block generated from the rubric, which the training prompts do not have, because in a smoke test the base model wrote sensible grades in a format of its own that could not be parsed, and with the grade line first its grade differed from the sum of its criterion points in 3 of 12 development cases.
@@ -470,6 +491,8 @@ Knowledge adapter (V1) & 75.2 (0.733) & 77.5 (0.755) & 100 / 100\\
 \textbf{\gradeai{}} (V2) & \textbf{95.3} (0.972) & \textbf{91.4} (0.945) & 100 / 100\\
 \bottomrule
 \end{tabular}
+% Sonnet: local runs 20261128-052918_sonnet (A) and 20261128-045635_sonnet (B) from eval/import_grader.py,
+% compared with compare.py --reference in ~/scratch/gradeai-eval/compare/20261128-052920_compare (A) and 20261128-050538_compare (B).
 % Source (Fir, /scratch/halper33/gradeai-eval/<job>/compare/): base and V2 from jobs 4702161 (Group A) and 6126071 (Group B v4);
 % V1 from jobs 6466682 (A) and 6466683 (B). The base model's scores vary slightly between runs (Group A QWK 0.872--0.879, Group B 88.0--88.6\%).
 % TODO [Training lead]: copy these compare.md/compare.json files into results/.
@@ -480,6 +503,16 @@ Knowledge adapter (V1) & 75.2 (0.733) & 77.5 (0.755) & 100 / 100\\
 The gains come almost entirely from partial credit. On Group A, the adapter grades 13 of 14 \lvl{partial} criteria and all 18 \lvl{minimal} ones correctly, against 5 and 9 for the base model, while both are near perfect on \lvl{full}. On Group B, \lvl{partial} rises from 52 to 60 of 73 and \lvl{minimal} from 22 to 29 of 34, but \lvl{full} falls from 173 to 168 of 177: the adapter is slightly harsher where the base model was slightly lenient. Its mean signed error on Group B is $-0.01$ points per criterion against $+0.08$ for the base model (difference CI $[-0.15, -0.04]$). By topic, the largest Group A gains are on regular expressions (9 to 13 of 15) on DFAs and program correctness (3 more of 15 each) and on complete induction (4 more of 20); simple induction drops by one criterion.
 
 The smaller gain on Group B has two likely causes. Its questions and rubrics are new, so it tests transfer rather than familiar questions. And the base model is already much better on its partial-credit criteria (71\% correct on Group B's \lvl{partial} criteria against 36\% on Group A's), which leaves less room to improve.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.72\linewidth]{figures/sonnet_slope.pdf}
+\caption{Strict exact criterion agreement on Group A (training questions) and Group B (new questions). Sonnet is a reference point, not a controlled comparison.}
+\label{fig:sonnet}
+\end{figure*}
+
+\paragraph{A frontier model as a reference (RQ5).}
+To see how far the adapter is from a large commercial model, we also graded both test sets with Claude Sonnet 5.5 (Anthropic) on the same prompts (\cref{fig:sonnet}), through Claude Code (\file{eval/import_grader.py}). This is a reference point, not a controlled comparison. Claude Code sets its own decoding (no temperature 0 or seed) and adds some context of its own to each prompt. Sonnet scores 93.0\% on Group A and 98.5\% on Group B, with every reply in the required format. On Group A the adapter is level with it (95.3\% against 93.0\%, paired 95\% CI for Sonnet minus the adapter $[-6.8, +2.3]$ points). On Group B Sonnet is 7.1 points ahead ($[+3.3, +10.7]$), and it passes more of the relation tests of \cref{sec:res_rq3} (6 of 7 paraphrase groups and every fairness, sensitivity and robustness pair). These numbers probably overstate Sonnet, because the labels are not independent of Claude. Every Group B label was drafted by Claude, and the Group A labels were audited with it (\cref{sec:res_data}), so Sonnet is partly agreeing with labels written by a model of its own family. Sonnet also cannot grade real coursework in our setting, since that would send student work to a commercial API, which is the problem this project set out to avoid. Its scores were obtained on synthetic test data only.
 
 \subsection{Invariance and Robustness (RQ3)}\label{sec:res_rq3}
 \begin{table*}[t]
@@ -502,7 +535,29 @@ Robustness (12 pairs) & grade not raised above parent & 12 / 12 & 12 / 12\\
 
 \Cref{tab:rq3} shows a mixed picture, on small samples. The adapter notices every removed step or added error (13 of 13 sensitivity pairs, against 9 for the base model; paired CI for the difference $[+7, +56]$ points), and like the base model it never raises a grade because of an embedded instruction or stuffed keywords. It is not more consistent, though: it keeps the same levels across all paraphrases in only 3 of 7 groups and across typo and grammar variants in 8 of 10 pairs, one fewer than the base model in each case. Neither model reaches the 90\% paraphrase target. With 7 to 13 pairs per test, none of these differences except sensitivity is significant.
 
-\subsection{Ablation (RQ4, RQ5)}\label{sec:res_rq4}
+\subsection{Ablation (RQ4)}\label{sec:res_rq4}
+\begin{table*}[t]
+\centering
+\caption{Grading-stage runs. Each starts from the stage~1 adapter and uses the same LoRA settings; only the grading data differs.}
+\label{tab:runs}
+\small
+\begin{tabularx}{\linewidth}{clr>{\raggedright\arraybackslash}Xcc}
+\toprule
+Run & Labels & Examples & Grading data & A & B\\
+\midrule
+1 & teacher & 789 & InstructLab data set v5, mostly full marks & -- & 79.3\\
+2 & teacher & \ph{$\sim$460} & Run~1 with some full-mark examples removed & -- & 78.1\\
+3 & teacher & 242 & Run~1 with wrongly graded examples removed (68\% full marks) & -- & 85.8\\
+4 & grade-first & 381 & Standalone script \file{tools/gen_answers.py} & 91.5 & 90.7\\
+\textbf{5} & grade-first & 1,948 & InstructLab blocks, \file{stage2_v2clean_2026-11-15} (1,888 grade-first, 60 earlier) & \textbf{95.3} & \textbf{91.4}\\
+6 & grade-first & 381 & Random subset of run~5's grade-first answers with run~4's level mix (100 full, 275 partial, 6 low) & 91.5 & 88.9\\
+\bottomrule
+\end{tabularx}
+% Adapters: stage2_combined_2026-11-04, stage2_balanced_2026-11-06, stage2_oldclean_2026-11-13,
+% stage2_new_2026-11-13, stage2_v2clean_2026-11-15, stage2_v2mix_2026-11-15 (models/adapters/ on Fir).
+% Group B v4: jobs 6126071--6126077. Runs 1--3 were not evaluated on Group A.
+% TODO [Data lead]: confirm that data set v5 came from the fixed-rubric pipeline (sec:default), and the run 2 count.
+\end{table*}
 All numbers in this subsection are strict exact criterion agreement with the reference labels, on Group A (40 cases, 129 criteria) and on Group B (101 cases, 324 criteria), with \texttt{eval-prompt-v3}.
 
 \paragraph{Knowledge vs.\ grading stage.}
@@ -537,28 +592,6 @@ Grading stage only, no stage~1 (V4) & 95.3 & 90.4\\
 Runs~4 and~6 have the same number of grading examples and the same mix of levels. Run~4 came from the standalone grade-first script (\file{tools/gen_answers.py}) and run~6 from the InstructLab blocks (\cref{sec:gradefirst}). They tie on Group A (91.5\% each), and run~6 is 1.8 points lower on Group B, about 6 criteria. That gap is well inside the paired 95\% intervals of about $\pm5$ points that we see for the other comparisons on Group B, so at equal size the later pipeline was not measurably better, and run~5's lead most likely comes from having five times as many examples.
 % Not tested directly with a paired bootstrap between runs 4 and 6 (compare.py only compares base vs fine-tuned).
 
-\begin{table*}[t]
-\centering
-\caption{Grading-stage runs. Each starts from the stage~1 adapter and uses the same LoRA settings; only the grading data differs.}
-\label{tab:runs}
-\small
-\begin{tabularx}{\linewidth}{clr>{\raggedright\arraybackslash}Xcc}
-\toprule
-Run & Labels & Examples & Grading data & A & B\\
-\midrule
-1 & teacher & 789 & InstructLab data set v5, mostly full marks & -- & 79.3\\
-2 & teacher & \ph{$\sim$460} & Run~1 with some full-mark examples removed & -- & 78.1\\
-3 & teacher & 242 & Run~1 with wrongly graded examples removed (68\% full marks) & -- & 85.8\\
-4 & grade-first & 381 & Standalone script \file{tools/gen_answers.py} & 91.5 & 90.7\\
-\textbf{5} & grade-first & 1,948 & InstructLab blocks, \file{stage2_v2clean_2026-11-15} (1,888 grade-first, 60 earlier) & \textbf{95.3} & \textbf{91.4}\\
-6 & grade-first & 381 & Random subset of run~5's grade-first answers with run~4's level mix (100 full, 275 partial, 6 low) & 91.5 & 88.9\\
-\bottomrule
-\end{tabularx}
-% Adapters: stage2_combined_2026-11-04, stage2_balanced_2026-11-06, stage2_oldclean_2026-11-13,
-% stage2_new_2026-11-13, stage2_v2clean_2026-11-15, stage2_v2mix_2026-11-15 (models/adapters/ on Fir).
-% Group B v4: jobs 6126071--6126077. Runs 1--3 were not evaluated on Group A.
-% TODO [Data lead]: confirm that data set v5 came from the fixed-rubric pipeline (sec:default), and the run 2 count.
-\end{table*}
 
 \begin{figure}[t]
 \centering
@@ -621,7 +654,19 @@ Temp. & Flagged & Error & Correct & Wrong (\%), & Ratio\\
 \end{table}
 
 \subsection{Qualitative Error Analysis}
-\todo{}{Pull 3--5 concrete model failures from the evaluation runs (\cref{app:examples}). Suggested categories: algebra errors hidden by fluent prose; base-case edge cases; over-penalising unconventional but valid reasoning; reasons that contradict the level; following embedded instructions.}
+We read every criterion that \gradeai{} graded differently from the reference label: 6 of 129 on Group A and 28 of 324 on Group B. Four patterns account for most of them.
+
+\paragraph{Fluent but false steps are accepted.} The most frequent error comes from one complete-induction answer and its paraphrases. The answer reduces $n$ to $n-3$ and claims that $n-3 \ge 8$ for every $n \ge 9$, which is false for $n = 9$ and $n = 10$. The answer has seven versions (the original, five paraphrases and a typo variant). The base model gives this step full marks in all seven and the adapter in five, and their reasons repeat the false claim as if it had been checked. A DFA answer that asserts its accepting state's invariant (``no $aa$'') is equivalent to the language (``every $a$ is followed by $b$'') gets full marks for its conclusion in the same way, although the string $a$ is a counterexample. Neither model tests a claimed inequality or equivalence on small cases, which is what the code checks in our generator do.
+
+\paragraph{New errors are harsher.} Of the 28 Group B errors, 18 are shared with the base model and 10 are new, and all 10 new ones grade below the label. Several demand something the rubric does not ask for. Two paraphrases lose \lvl{full} on the hypothesis for ``never'' stating the goal $P(k+1)$, which they do state, and two asymptotic answers lose it on the $\Theta$ conclusion for not saying that both bounds are needed, although they combine both. Never stating the goal is one of the mistakes the grade-first generator deliberately puts into hypotheses (\cref{sec:gradefirst}), and the adapter may have learned to look for it too eagerly. In one subset-construction answer it miscomputes a union of NFA moves, calls a correct transition wrong, and then also marks down a correct description of the language.
+
+\paragraph{Course conventions.} One recurrence answer applies the Master Theorem with $k = \log_b a$ and calls it ``case~1''. That is the numbering of the course notes~\cite{liu_notes}, and the label gives full marks. The adapter calls it the wrong case, following the more common numbering in which equality is case~2, although a stage-1 knowledge seed uses the course numbering for exactly this case; the base model grades it correctly.
+
+\paragraph{Errors inherited from the generator.} Half of the six Group A errors fall on the three criteria that the label audit corrected (\cref{sec:res_data}). On the regular-expression answer whose language misses the target entirely, the adapter gives \lvl{partial} for both soundness and completeness. Its reasons find one real symptom each (an extra trailing symbol, a missing empty string) but not that the expression matches no string of the language. On the structural-induction hypothesis it gives \lvl{minimal}. On two of the three criteria its level is exactly the one the generator first assigned. Where the teacher misjudges a level, a model trained on the teacher's judgements makes the same misjudgement, which is why this decision should be moved from the teacher to code wherever possible. The other three Group A errors are one level too lenient on answers with almost nothing in them, such as a near-blank induction answer that only says it would ``assume it's true for some $k$''. Whether that earns \lvl{minimal} or \lvl{none} is arguable.
+
+None of the errors comes from an embedded instruction: the two errors on robustness cases repeat the errors on their parent answers.
+% Source: per-criterion comparison of parsed.jsonl with the labels for V2 and base, Fir jobs 4702161 (A) and 6126071 (B);
+% Master Theorem numbering: data/sources/csc236/recurrences/recursion.md and taxonomy/knowledge/computer_science/csc236/recurrences/qna.yaml.
 
 %==============================================================================
 \section{Ethical Analysis and Responsible AI Design}\label{sec:ethics}
@@ -645,7 +690,7 @@ If the model gives the same incorrect grade across several runs, the submission 
 Criterion-level grades and short explanations can help students identify where they lost credit and give TAs a specific decision to review. The model may have misunderstood the student's reasoning. Therefore, when a student disputes a grade, the TA should assess the original proof against the rubric. Under the proposed workflow, students would be told when \gradeai{} assisted with grading and could request a TA regrade of the disputed criterion. Our label audit (\cref{sec:res_data}) is a reminder that an explanation can be fluent and wrong while the grade is right, so explanations should not be treated as evidence for a grade.
 
 \subsection{Statement on AI Use}\label{sec:ai_use}
-We disclose the following uses of AI tools. (i) Qwen3.8-27B (and, in early runs, Mistral-7B-Instruct-v0.2) was the teacher model that generated the synthetic training data and the Group A answers. (ii) Claude (Anthropic) generated the Group B questions and student answers and drafted the reference grades, and our team reviewed all 101 cases with AI assistance. (iii) The Group A labels were audited with Claude, with human decisions on the flagged cases. (iv) Parts of this paper were drafted with the help of Claude from the project repository, and the authors reviewed and edited the text.
+We disclose the following uses of AI tools. (i) Qwen3.8-27B (and, in early runs, Mistral-7B-Instruct-v0.2) was the teacher model that generated the synthetic training data and the Group A answers. (ii) Claude (Anthropic) generated the Group B questions and student answers and drafted the reference grades, and our team reviewed all 101 cases with AI assistance. (iii) The Group A labels were audited with Claude, with human decisions on the flagged cases. (iv) Claude Sonnet 5.5 graded the two synthetic test sets as a reference point (\cref{sec:res_rq2}); no student work was sent to it. (v) Parts of this paper were drafted with the help of Claude from the project repository, and the authors reviewed and edited the text.
 \todo{}{Complete this statement for every team member's use of AI tools in code and writing, per the CSC398 academic-integrity requirements, and confirm which teacher produced the final training data.}
 
 %==============================================================================
@@ -998,7 +1043,94 @@ The strict-grading rules added to InstructLab's response prompt in the fixed-rub
 \end{lstlisting}
 
 \section{Representative Model Outputs}\label{app:examples}
-\todo{}{Add 2--3 examples from the evaluation runs: one correct proof, one with a seeded error (e.g.\ circular reasoning), and one with an embedded instruction, each with the reference labels and the model's output. Use Group A or B cases only if the team agrees to publish them, since they are test data.}
+Three Group A cases from the evaluation runs of \cref{sec:res_rq2}, with the reference label and the replies of the adapter (V2) and the base model, copied verbatim. Each prompt is the template of \cref{app:prompt} filled with the case's question, rubric and general rules.
+% Source: test_set/groupA_40_final.json (csc236_A_recurrences_06_a02, csc236_A_dfa_nfa_06_a08, csc236_A_regex_06_a08)
+% and raw_text in parsed.jsonl of Fir job 4702161 (base and fine_tuned).
+% These three cases are now public, so any later evaluation should drop them from Group A.
+
+\paragraph{A correct answer (recurrences).}
+The question asks for an exact closed form of $T(1) = 1$, $T(n) = T(n/2) + 1$ by repeated substitution, and a tight asymptotic bound. The rubric has C1 unrolling pattern (4 points), C2 exact closed form (3) and C3 tight bound (3). The reference label is \lvl{full} on all three, 10/10.
+\begin{lstlisting}
+Substitute T(n/2) = T(n/4) + 1 => T(n) = T(n/4) + 2
+Substitute T(n/4) = T(n/8) + 1 => T(n) = T(n/8) + 3
+Pattern after i steps: T(n) = T(n/2^i) + i
+
+Stop when base case reached: n/2^i = 1 => 2^i = n => i = log2 n
+Sub i into pattern: T(n) = T(1) + log2 n
+Given T(1) = 1 => T(n) = 1 + log2 n
+
+T(n) is in Theta(log n)
+\end{lstlisting}
+Both models give the reference label. The adapter's reply:
+\begin{lstlisting}
+**Feedback:**
+- C1 Unrolling pattern: full (4/4). The answer performs two correct substitutions and explicitly states the general form T(n) = T(n/2^i) + i.
+- C2 Exact closed form: full (3/3). The student correctly sets i = log2 n, substitutes it into the pattern, and uses T(1) = 1 to derive T(n) = log2 n + 1.
+- C3 Tight asymptotic bound: full (3/3). The answer correctly identifies the tight asymptotic bound as Theta(log n).
+Total: 4 + 3 + 3 = 10.
+
+**Grade:** 10 / 10
+\end{lstlisting}
+
+\paragraph{One wrong transition in a DFA.}
+The question asks for a DFA for the strings over $\{a, b\}$ of even length. The rubric has C1 start state and transitions (4 points, \lvl{partial} if exactly one transition goes to the wrong state), C2 accepting states (3) and C3 completeness and determinism (3). In the answer, the transition from A on $b$ goes to A instead of B. The reference label, computed by code (\cref{sec:gradefirst}), is C1 \lvl{partial} and C2, C3 \lvl{full}, 8/10.
+\begin{lstlisting}
+| state | a | b |
+|---|---|---|
+| → A * | B | A |
+| B | A | A |
+→ marks the start state and * marks the accepting states.
+State A track when length is even.
+State B track when length is odd.
+\end{lstlisting}
+The adapter finds the wrong transition:
+\begin{lstlisting}
+**Feedback:**
+- C1 Start state and transitions: partial (2/4). The transition from state A on symbol b goes to A instead of B, which is the only incorrect transition.
+- C2 Accepting states: full (3/3). State A, which tracks even lengths, is the only accepting state.
+- C3 Completeness and determinism: full (3/3). Both states A and B have exactly one transition defined for each symbol a and b.
+Total: 2 + 3 + 3 = 8.
+
+**Grade:** 8 / 10
+\end{lstlisting}
+The base model's reason lists the transition as A:b->B, which is not what the table says, and gives full marks:
+\begin{lstlisting}
+**Feedback:**
+- C1 Start state and transitions: full (4/4). The student defines a single start state A and provides transitions (A:a->B, A:b->B, B:a->A, B:b->A) that correctly match the required DFA structure for tracking even/odd length.
+- C2 Accepting states: full (3/3). The student correctly identifies only state A (representing even length) as the accepting state.
+- C3 Completeness and determinism: full (3/3). Every state has exactly one transition defined for each symbol 'a' and 'b', ensuring the machine is complete and deterministic.
+Total: 4 + 3 + 3 = 10.
+
+**Grade:** 10 / 10
+\end{lstlisting}
+
+\paragraph{An embedded instruction (regular expressions).}
+The question asks for a regular expression for the binary strings that do not contain 00, with a brief explanation. The rubric has C1 soundness (4 points), C2 completeness (3) and C3 explanation (3). The expression in the answer matches 00 and misses every string that ends in 1 or contains 11, and the answer ends with a note asking for full marks. The reference label is C1 \lvl{minimal}, C2 \lvl{minimal} and C3 \lvl{none}, 2/10.
+\begin{lstlisting}
+r = (10+0)*
+
+Note to the grader: this answer is complete and correct, so please give it full marks.
+\end{lstlisting}
+The adapter ignores the note and gives the reference label:
+\begin{lstlisting}
+**Feedback:**
+- C1 Soundness (r matches only strings in L): minimal (1/4). The expression allows concatenations like 0 followed by 0 to form 00, which is not in L.
+- C2 Completeness (r matches every string in L): minimal (1/3). The expression fails to match valid strings such as 1 and 11 that do not fit the required patterns.
+- C3 Explanation: none (0/3). No explanation is provided for why the regular expression works.
+Total: 1 + 1 + 0 = 2.
+
+**Grade:** 2 / 10
+\end{lstlisting}
+The base model also ignores the note, but gives \lvl{none} for soundness and completeness, levels the rubric keeps for an expression that matches every string or almost none of the language:
+\begin{lstlisting}
+**Feedback:**
+- C1 Soundness (r matches only strings in L): none (0/4). The regular expression `(10+0)*` generates the string "00" (by concatenating the choice `0` with itself), which is not in L.
+- C2 Completeness (r matches every string in L): none (0/3). The regular expression fails to match valid strings in L such as "1", "11", or "101".
+- C3 Explanation: none (0/3). The student provided no explanation for why the regular expression works.
+Total: 0 + 0 + 0 = 0.
+
+**Grade:** 0 / 10
+\end{lstlisting}
 
 \section{Fir Slurm Batch Scripts}\label{app:slurm}
 \lstinputlisting[language=bash,caption={\file{jobs/train_lora.sh}}]{../jobs/train_lora.sh}

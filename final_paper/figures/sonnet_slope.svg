@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="405" viewBox="0 100 960 405">
+<rect y="100" width="960" height="405" fill="#ffffff"/>
+<line x1="210" x2="660" y1="401.8" y2="401.8" stroke="#e6e5e1" stroke-width="1"/>
+<text x="200.0" y="405.8" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8984" text-anchor="end" font-weight="normal">80%</text>
+<line x1="210" x2="660" y1="331.4" y2="331.4" stroke="#e6e5e1" stroke-width="1"/>
+<text x="200.0" y="335.4" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8984" text-anchor="end" font-weight="normal">85%</text>
+<line x1="210" x2="660" y1="260.9" y2="260.9" stroke="#e6e5e1" stroke-width="1"/>
+<text x="200.0" y="264.9" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8984" text-anchor="end" font-weight="normal">90%</text>
+<line x1="210" x2="660" y1="190.5" y2="190.5" stroke="#e6e5e1" stroke-width="1"/>
+<text x="200.0" y="194.5" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8984" text-anchor="end" font-weight="normal">95%</text>
+<line x1="210" x2="660" y1="120.0" y2="120.0" stroke="#e6e5e1" stroke-width="1"/>
+<text x="200.0" y="124.0" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8984" text-anchor="end" font-weight="normal">100%</text>
+<line x1="300" x2="300" y1="110" y2="430" stroke="#e6e5e1" stroke-width="1"/>
+<text x="300.0" y="458.0" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15" fill="#0b0b0b" text-anchor="middle" font-weight="bold">Group A</text>
+<text x="300.0" y="476.0" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" fill="#52514e" text-anchor="middle" font-weight="normal">40 cases, training questions</text>
+<text x="300.0" y="492.0" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" fill="#52514e" text-anchor="middle" font-weight="normal">129 criteria</text>
+<line x1="620" x2="620" y1="110" y2="430" stroke="#e6e5e1" stroke-width="1"/>
+<text x="620.0" y="458.0" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15" fill="#0b0b0b" text-anchor="middle" font-weight="bold">Group B</text>
+<text x="620.0" y="476.0" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" fill="#52514e" text-anchor="middle" font-weight="normal">101 cases, new questions</text>
+<text x="620.0" y="492.0" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" fill="#52514e" text-anchor="middle" font-weight="normal">324 criteria</text>
+<line x1="300" y1="382.2" x2="620" y2="289.6" stroke="#2a78d6" stroke-width="3" stroke-linecap="round"/>
+<circle cx="300" cy="382.2" r="7" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="620" cy="289.6" r="7" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="286.0" y="387.2" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="14" fill="#0b0b0b" text-anchor="end" font-weight="bold">81.4%</text>
+<text x="634.0" y="294.6" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="14" fill="#0b0b0b" text-anchor="start" font-weight="bold">88.0%</text>
+<text x="690.0" y="294.6" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" fill="#0b0b0b" text-anchor="start" font-weight="bold">Base model</text>
+<text x="690.0" y="309.6" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#52514e" text-anchor="start" font-weight="normal">Qwen3.8-27B, no adapter</text>
+<line x1="300" y1="185.5" x2="620" y2="241.8" stroke="#eb6834" stroke-width="3" stroke-linecap="round"/>
+<circle cx="300" cy="185.5" r="7" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="620" cy="241.8" r="7" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="286.0" y="190.5" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="14" fill="#0b0b0b" text-anchor="end" font-weight="bold">95.3%</text>
+<text x="634.0" y="246.8" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="14" fill="#0b0b0b" text-anchor="start" font-weight="bold">91.4%</text>
+<text x="690.0" y="246.8" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" fill="#0b0b0b" text-anchor="start" font-weight="bold">GradeAI</text>
+<text x="690.0" y="261.8" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#52514e" text-anchor="start" font-weight="normal">fine-tuned adapter (V2)</text>
+<line x1="300" y1="218.3" x2="620" y2="141.7" stroke="#1baf7a" stroke-width="3" stroke-linecap="round"/>
+<circle cx="300" cy="218.3" r="7" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="620" cy="141.7" r="7" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<text x="286.0" y="223.3" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="14" fill="#0b0b0b" text-anchor="end" font-weight="bold">93.0%</text>
+<text x="634.0" y="146.7" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="14" fill="#0b0b0b" text-anchor="start" font-weight="bold">98.5%</text>
+<text x="690.0" y="146.7" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" fill="#0b0b0b" text-anchor="start" font-weight="bold">Claude Sonnet 5.5</text>
+<text x="690.0" y="161.7" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#52514e" text-anchor="start" font-weight="normal">reference, via Claude Code</text>
+</svg>
