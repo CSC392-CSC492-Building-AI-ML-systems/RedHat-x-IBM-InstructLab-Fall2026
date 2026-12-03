@@ -26,52 +26,58 @@ Model files, generated data and Python environments are too large for git. They'
 
 ## Walkthrough: grading a batch, start to finish
 
-The GradeAI app lives in [`app/gradeai/`](app/gradeai/). Its [README](app/gradeai/README.md) has the full setup, troubleshooting and configuration reference; this walkthrough is the short version.
+The app is in [`app/gradeai/`](app/gradeai/); its [README](app/gradeai/README.md) has the Fir details, troubleshooting and configuration.
 
-There are two ways to run GradeAI:
+Two ways to run it:
 
-- **A. With our fine-tuned model on Fir.** You need an Alliance account in the `def-engine14` group. This path grades with the real model.
-- **B. Only to look around, with a stand-in model.** Nothing to set up on Fir. A small fake model (`app/gradeai/scripts/mock-model.py`) answers in the same format as the real one. For inspecting UI.
+- **A. With our fine-tuned model on Fir.** You need an Alliance account with access to `def-engine14` (with Duo), and a Mac, Linux or WSL: the `model:` commands are bash scripts that use `ssh`.
+- **B. On your own computer, with a stand-in model.** No Fir needed, for looking around. A fake model answers in the real format with made-up grades.
 
-Both paths use the same app, and everything from step 3 on is the same. The screenshots below were taken with the stand-in model (path B) and five made-up students; the real model shows the same screens.
+From Step 3 on, both are the same. The screenshots use path B with five made-up students.
 
-### Step 1. Install (both paths, once)
+### Step 1. Install (once)
 
-You need [Node.js](https://nodejs.org) 22.13 or newer and Python 3.
+You need Node.js 22.13 or newer and Python 3. Keep the repo out of folders synced by iCloud, OneDrive or Dropbox: they make GradeAI hang on start and can corrupt its database.
 
 ```bash
 cd app/gradeai
 npm install
-npm run setup        # writes .env with a private worker token (asks for your Alliance username; any name works for path B)
-npm run build
+npm run setup -- <your-alliance-username>   # writes .env (any name works for path B)
+npm run build                               # run again after every git pull
 ```
 
-### Step 2A. Start it with the real model on Fir
+### Step 2A. Connect the model on Fir
 
-Do the one-time Fir setup first: [§1 Set up Fir](app/gradeai/README.md#1-set-up-fir-once) copies the job files over and merges the adapter. Then, in `app/gradeai`:
+Once per person, install the job scripts on your Fir account. Each command asks for your password and Duo. The second ends with **"Fir is ready"**. The merged model is already in the project folder, so there's nothing to download.
 
 ```bash
-npm start                  # terminal 1: GradeAI at http://localhost:8080
-npm run model:connect      # terminal 2: starts the model on Fir and connects it. Leave it open.
+rsync -a --delete deploy/fir/ <you>@fir.alliancecan.ca:gradeai-setup/
+ssh <you>@fir.alliancecan.ca 'bash -l gradeai-setup/setup-fir.sh'
 ```
 
-`model:connect` signs in to Fir (approve the Duo/MFA prompt), offers to submit a GPU job (4 hours by default), then waits:
-1. **Waiting for a GPU:** Fir is scheduling the job. Shorter jobs start sooner.
-2. **Checking the GPU:** some Fir nodes hand out a GPU that's broken or already full. The job tests the GPU before loading anything. On a bad node it stops, records the node in `~/gradeai/bad-nodes`, and `model:connect` submits a new job that avoids it, up to 3 times. You don't need to do anything.
-3. **Loading:** vLLM reads the 52 GB model, which takes a few minutes.
-4. **Connected:** the sidebar shows **Model online** with the job number and end time.
-
-Files you upload before the model is connected wait as **Waiting for model** and grade on their own once it connects. When you're done, press Ctrl-C in terminal 2 and free the GPU with `npm run model:stop`. `npm run model:status` and `npm run model:log` show what the job is doing.
-
-### Step 2B. Or: try it with the stand-in model
-
-Only for looking around without a Fir account. It shows the same screens, but the grades are made up.
-
-Open three terminals in `app/gradeai`.
+Each time you grade, open two terminals in `app/gradeai`:
 
 ```bash
-npm start                                  # terminal 1: GradeAI at http://localhost:8080
-python3 scripts/mock-model.py 8001 local-key   # terminal 2: the stand-in model (Windows: python instead of python3)
+npm start               # terminal 1, then open http://localhost:8080
+npm run model:connect   # terminal 2: approve Duo, answer Y, leave it open
+```
+
+Terminal 2 goes through three stages:
+1. **`waiting for a GPU`:** a few minutes to over an hour. Shorter jobs start sooner, so set `MODEL_HOURS=2` in `.env` if you won't need the default 4 hours.
+2. **`preparing the model…`:** about **35 minutes**. On a node whose GPU doesn't work, it starts a new job on another node by itself.
+3. **Model online:** shown in the sidebar.
+
+Files uploaded in the meantime wait and grade once the model connects.
+
+When you're done, press Ctrl-C in terminal 2, then run `npm run model:stop` to free the GPU. Running `model:connect` again reconnects to a running job with no wait. To see why a job ended, use `npm run model:why`, or check [Troubleshooting](app/gradeai/README.md#troubleshooting).
+
+### Step 2B. Or: run the stand-in model
+
+Open three terminals in `app/gradeai`:
+
+```bash
+npm start                                      # terminal 1
+python3 scripts/mock-model.py 8001 local-key   # terminal 2 (Windows: python)
 ```
 
 Terminal 3, macOS or Linux:
@@ -91,96 +97,72 @@ $env:VLLM_URL = "http://127.0.0.1:8001/v1"; $env:VLLM_API_KEY = "local-key"; $en
 python scripts/gradeai_worker.py
 ```
 
-The worker prints `model is up`, and the app's sidebar switches to **Model online**.
-
-The stand-in model gives every answer the same made-up grade. Two words in an answer change what it does, so you can see the review flags:
-- `UNSURE`: its check runs disagree on the first criterion;
-- `MALFORMED`: its reply leaves out a criterion.
+To see the review flags:
+- an answer containing `UNSURE` makes its check runs disagree;
+- an answer containing `MALFORMED` makes the reply skip a criterion.
 
 ### Step 3. Create the first account
 
-Open `http://localhost:8080`. The first time, GradeAI asks for an administrator account. It's stored only on this computer.
+Open `http://localhost:8080` and create the administrator account. It's stored only on this computer.
 
 ![First-run setup screen](app/gradeai/docs/images/guide/01-setup.png)
 
-You land on the **Dashboard**:
-- **Pending Review** counts grades waiting for a TA.
-- **Model online** at the bottom of the sidebar shows the model is connected.
-- **Preview as** shows the app as a professor or TA would see it.
+The Dashboard shows the grades waiting for review, and **Model online** at the bottom of the sidebar.
 
 ![Dashboard](app/gradeai/docs/images/guide/02-dashboard.png)
 
-### Step 4. Pick or add a rubric
+### Step 4. Pick a rubric
 
-GradeAI grades **one question at a time** against a rubric in the format the model was trained on:
-- the question text;
-- criteria C1, C2, … each with the four levels `full` / `partial` / `minimal` / `none` and their points;
-- a few general rules.
+A rubric covers one question, in the training format:
+- the question;
+- criteria C1, C2, …, each with `full` / `partial` / `minimal` / `none` levels;
+- general rules.
 
-A new course comes with two of the team's training rubrics. To add more, go to **Rubrics → Upload** and choose any of the repository's `data/rubrics/*.yaml` files (several at once), or a PDF or Word rubric (reading those needs the model connected).
-
-**Show what the model sees** prints the exact prompt. A rubric that isn't in the trained format can't be used for grading, and the editor lists what's missing.
+Two come preloaded. Upload more from `data/rubrics/*.yaml` under **Rubrics**. A PDF or Word rubric also works while the model is connected. The editor lists anything missing, and **Show what the model sees** prints the exact prompt.
 
 ![Rubrics page](app/gradeai/docs/images/guide/03-rubrics.png)
 
 ### Step 5. Upload a batch
 
 On **Grade Batch**:
-1. Pick the rubric on the right.
-2. Drop the students' files in the box: `.txt`, `.py`, `.tex`, `.pdf`, `.docx`, scans or photos, or one `.zip` of them all. Each file is one student's answer to that question, and GradeAI takes the student's name from the file name.
+1. Pick the rubric.
+2. Drop in the files: `.txt`, `.pdf`, `.docx`, `.tex`, `.py`, scans, photos, or a `.zip`. Use one student per file; the name comes from the file name.
 3. Press **Start Grading**.
 
-Scans are read by OCR first (Tesseract, or Gemini if `GEMINI_API_KEY` is set; see [Handwritten OCR with Gemini](app/gradeai/README.md#handwritten-ocr-with-gemini-optional)).
+If some files look like answers to a different question, GradeAI warns you and can grade each with its matching rubric. Scans go through [OCR](app/gradeai/README.md#handwritten-ocr-with-gemini-optional) first.
 
 ![Grade Batch page](app/gradeai/docs/images/guide/04-grade-batch.png)
 
-Each file is graded once at temperature 0 (the grade you see) and 5 more times with a little randomness (the **check runs**). On the real model a file takes a few seconds once the model is loaded.
+Each file gets its grade at temperature 0 plus 5 check runs at temperature 0.3. On Fir, expect about a minute per file, with several files graded at a time.
 
-### Step 6. Review the grades
+### Step 6. Review
 
-**Submissions** lists every file of the assignment. The **Model reply** column has two marks per file:
+Every grade waits in **Submissions** for a TA. The **Model reply** column shows two marks per file:
 
 | Mark | Meaning |
 |---|---|
-| `✓ ok` | The model's reply was in the trained format and added up. |
-| `⚠ check` | It wasn't (a criterion missing, wrong points, a wrong total). Open it and pick the levels yourself. |
-| `runs =` | The 5 check runs gave every criterion the same level. |
-| `runs ≠ C1` | The check runs disagreed on C1, so the model is unsure there. Look at that criterion first. |
+| `✓ ok` / `⚠ check` | The reply was (or wasn't) in the trained format and added up |
+| `runs =` / `runs ≠ C1` | The 5 check runs agreed on every criterion, or disagreed on C1, so look there first |
 
 ![Submissions list](app/gradeai/docs/images/guide/05-submissions.png)
 
-Every grade starts in **Review**: nothing reaches students until a TA approves it. To sign off quickly, use **Approve N whose check runs agreed** (top right). It approves only grades with nothing to look at: the reply checked out, the check runs agreed, and there was no OCR, truncation or plagiarism flag. Open the rest one by one.
-
-**View Full Feedback** opens the review window:
-- the flag at the top says why the grade is in review;
-- each criterion shows the model's level, its one-sentence reason, and the five check runs' levels;
-- change a level with the drop-down (the points follow), or type a score, then press **Approve Grade**.
+- **Approve N whose check runs agreed** signs off every grade with nothing to check.
+- For the rest, **View Full Feedback** shows the flag, each criterion's level and reason, and the check runs' levels. Change a level if needed, then press **Approve Grade**.
+- The **Submission** tab shows the file, or a scan beside its OCR text. **Model reply** shows exactly what the model wrote.
+- Professors can tick rows and press **Delete N**.
 
 ![Review window with check runs](app/gradeai/docs/images/guide/06-review-check-runs.png)
 
-The **Submission** tab shows the student's file, or the original scan next to its OCR text. **Model reply** shows exactly what the model wrote.
-
 ![Model reply tab](app/gradeai/docs/images/guide/07-review-model-reply.png)
-
-To remove files, a professor or administrator ticks them in the list and presses **Delete N**. This deletes the files and their grades for everyone.
 
 ![Selecting submissions to delete](app/gradeai/docs/images/guide/08-submissions-selected.png)
 
-### Step 7. Export to Crowdmark
-
-On **Crowdmark**, pick the assignment and press **Export for Crowdmark**. The CSV has:
-- one row per student (Name, Email, Student ID);
-- one column per criterion, plus the total;
-- optionally, the feedback comments.
-
-Grades still in review are left out unless you tick **Include grades still in review**. Upload a class roster under **Settings** so names, emails and IDs match Crowdmark's.
-
-![Crowdmark export page](app/gradeai/docs/images/guide/10-crowdmark.png)
-
-### Settings worth knowing
-
-- **Consistency Check:** the number of check runs (0 turns them off, and makes grading 6× cheaper), their temperature and seeds, and the strict or lenient rule. The defaults come from the team's Group B experiment and are provisional (see [the consistency check](app/gradeai/README.md#how-gradeai-talks-to-the-model)).
-- **Review:** **Approve the other grades automatically** skips TA sign-off for grades with no flag. It's off by default.
-- **Team:** invite professors and TAs with a one-time sign-in link, so approvals carry each person's name.
+Check runs are set in **Settings → Consistency Check**. Setting them to 0 turns the check off.
 
 ![Consistency Check settings](app/gradeai/docs/images/guide/09-settings-consistency.png)
+
+### Step 7. Export to Crowdmark
+
+On **Crowdmark**, press **Export for Crowdmark**. The CSV has one row per student, one column per criterion, the total, and optionally the feedback. Grades still in review are left out. Upload a class roster in **Settings** so students match Crowdmark.
+
+![Crowdmark export page](app/gradeai/docs/images/guide/10-crowdmark.png)
