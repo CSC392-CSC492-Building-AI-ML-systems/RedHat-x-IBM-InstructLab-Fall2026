@@ -6,7 +6,7 @@ import { hasLatexMath } from '../lib/latex'
 import { Bar, Button, Confirm, Label, Modal, Notice, Spinner, StatusBadge } from './ui'
 import DocumentViewer from './DocumentViewer'
 import LatexExtract from './LatexExtract'
-import { LEVELS, levelOf } from '../lib/trained'
+import { criterionId, LEVELS, levelOf } from '../lib/trained'
 
 type FileViewMode = 'split' | 'original' | 'text'
 type ExtractFormat = 'latex' | 'raw'
@@ -197,6 +197,22 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
     )
   }
 
+  const check = sub.consistency
+  /** The check runs' grades for criterion i, e.g. "partial 2 · partial 2 · full 3". */
+  function checkLine(i: number) {
+    if (!check?.runs.length) return null
+    const rc = rubric?.criteria[i]
+    const id = criterionId(rc ?? { name: '', points: 0, description: '', levels: [] }, i)
+    const disagree = check.disagreeing.includes(id)
+    const unchecked = check.unchecked.includes(id)
+    return (
+      <div className="mono text-[10px] mb-2" style={{ color: disagree ? '#b45309' : 'var(--muted-foreground)' }}>
+        Check runs: {check.runs.map(r => (r[i] ? `${r[i]!.level} ${fmtScore(r[i]!.points)}` : '—')).join(' · ')}
+        {disagree ? ' — runs disagree' : unchecked ? ' — too few readable runs to check' : ''}
+      </div>
+    )
+  }
+
   const feedbackForm = (
     <div className="flex flex-col gap-3">
       {draft.criteria.length === 0 && <div className="text-xs" style={{ color: 'var(--muted-foreground)' }}>This file hasn't been graded yet.</div>}
@@ -251,6 +267,7 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
               <span className="mono text-xs" style={{ color: c.earned === c.max ? '#22c55e' : 'var(--foreground)' }}>{fmtScore(c.earned)}/{c.max}</span>
             )}
           </div>
+          {checkLine(i)}
           {editable ? (
             <textarea
               aria-label={`${c.name} feedback`}
@@ -351,22 +368,23 @@ export default function ReviewModal({ id, onClose }: { id: string | null; onClos
             {sub.overridden && sub.aiScore !== null && <div className="mono text-[10px] mt-1" style={{ color: 'var(--muted-foreground)' }}>AI gave {fmtScore(sub.aiScore)}</div>}
           </div>
           <div className="rounded p-3" style={{ background: 'var(--secondary)' }}>
-            {sub.confidence !== null ? (
-              <>
-                <Label className="mb-2">AI Confidence</Label>
-                <div className="flex items-center gap-3">
-                  <Bar value={sub.confidence} color={confColor(sub.confidence)} height={6} />
-                  <span className="mono text-sm" style={{ color: confColor(sub.confidence) }}>{sub.confidence}%</span>
+            <Label className="mb-2">Model reply</Label>
+            {sub.modelReply === undefined ? <span className="mono text-xs" style={{ color: 'var(--muted-foreground)' }}>—</span>
+              : sub.formatIssues?.length ? <span className="mono text-xs" style={{ color: '#f59e0b' }}>⚠ {sub.formatIssues.length} problem{sub.formatIssues.length === 1 ? '' : 's'}</span>
+              : <span className="mono text-xs" style={{ color: '#22c55e' }}>✓ Checks out</span>}
+            {check?.requested ? (
+              <div className="mt-2">
+                <div className="mono text-[10px] mb-1" style={{ color: 'var(--muted-foreground)' }}>
+                  Check runs: {check.readable}/{check.requested} read · T={check.temperature} · {check.rule}
                 </div>
-              </>
-            ) : (
-              <>
-                <Label className="mb-2">Model reply</Label>
-                {sub.modelReply === undefined ? <span className="mono text-xs" style={{ color: 'var(--muted-foreground)' }}>—</span>
-                  : sub.formatIssues?.length ? <span className="mono text-xs" style={{ color: '#f59e0b' }}>⚠ {sub.formatIssues.length} problem{sub.formatIssues.length === 1 ? '' : 's'}</span>
-                  : <span className="mono text-xs" style={{ color: '#22c55e' }}>✓ Checks out</span>}
-              </>
-            )}
+                {sub.confidence !== null ? (
+                  <div className="flex items-center gap-3" title="Share of criteria on which the check runs agreed">
+                    <Bar value={sub.confidence} color={confColor(sub.confidence)} height={6} />
+                    <span className="mono text-sm" style={{ color: confColor(sub.confidence) }}>{sub.confidence}%</span>
+                  </div>
+                ) : <span className="mono text-xs" style={{ color: '#f59e0b' }}>Not checked</span>}
+              </div>
+            ) : null}
           </div>
           <div className="rounded p-3" style={{ background: 'var(--secondary)' }}>
             <Label className="mb-1">History</Label>

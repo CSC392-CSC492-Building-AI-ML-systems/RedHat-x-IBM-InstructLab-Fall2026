@@ -13,7 +13,7 @@ import { addClient, disconnectUser } from './events'
 import { resolveStoredFile, sendStoredFile } from './file-serving'
 import { ocrFileAuto, ocrTools, ocrBackend } from './ocr'
 import {
-  cancelBatch, checkBatch, claim, complete, release, dropTasksFor, enqueueGrade, heartbeat, importRubric, logActivity, modelStatus, settings, startMaintenance,
+  cancelBatch, checkBatch, claim, complete, release, dropTasksFor, enqueueGrade, heartbeat, importRubric, logActivity, migrateSettings, modelStatus, settings, startMaintenance,
 } from './queue'
 import { matchRoster } from '../src/lib/grading'
 import { DEFAULT_SETTINGS, SEED_RUBRICS } from '../src/lib/defaults'
@@ -62,7 +62,8 @@ worker.post('/claim', (req, res) => {
 
 worker.post('/result', (req, res) => {
   const b = req.body ?? {}
-  res.json(complete(String(b.id), !!b.ok, String(b.content ?? ''), String(b.error ?? ''), b.model ? String(b.model) : null))
+  const checks = Array.isArray(b.checks) ? (b.checks as unknown[]).map(c => String(c ?? '')) : null
+  res.json(complete(String(b.id), !!b.ok, String(b.content ?? ''), String(b.error ?? ''), b.model ? String(b.model) : null, checks, b.finish_reason ? String(b.finish_reason) : null))
 })
 
 worker.post('/release', (req, res) => { res.json(release(String(req.body?.id ?? ''))) })
@@ -440,6 +441,7 @@ if (fs.existsSync(config.staticDir)) {
   })
 }
 
+migrateSettings()
 startMaintenance()
 recoverStuckOcr()
 app.listen(config.port, config.host, () => {

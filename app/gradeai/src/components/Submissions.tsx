@@ -1,24 +1,32 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { personName, useApp, usePeople, usePerms } from '../context'
 import { confColor, fmtScore, longDate, scoreColor } from '../lib/format'
 import type { Submission } from '../lib/types'
+import { passedConsistency } from '../lib/consistency'
+import { AWAITING_SIGNOFF } from '../lib/defaults'
 import { AssignmentPicker } from './assignments'
 import { shortCourse } from './Sidebar'
-import { Bar, Button, Card, Empty, Label, Notice, StatusBadge } from './ui'
+import { Bar, Button, Card, Confirm, Empty, Label, Notice, StatusBadge } from './ui'
 import ReviewModal from './ReviewModal'
 
 type Filter = 'all' | 'graded' | 'review' | 'pending'
 const ORDER = { review: 0, pending: 1, error: 1, graded: 2 } as const
 
 export default function Submissions({ focusId, clearFocus }: { focusId: string | null; clearFocus: () => void }) {
-  const { submissions, settings, me, saveSubmission, notify, model } = useApp()
-  const { canApprove } = usePerms()
+  const { submissions, settings, me, saveSubmission, deleteSubmission, notify, model } = useApp()
+  const { canApprove, canEditRubrics: canDelete } = usePerms()
   const [assignment, setAssignment] = useState(settings.currentAssignment)
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reviewId, setReviewId] = useState<string | null>(null)
   const [limit, setLimit] = useState(100)
+  // Files ticked for a bulk action. Only rows on screen can be ticked, and the ticks reset when the
+  // assignment, filter or search changes, so a bulk delete never reaches rows the user can't see.
+  const [checked, setChecked] = useState<Set<string>>(() => new Set())
+  const [confirmBulk, setConfirmBulk] = useState(false)
+  const [deleting, setDeleting] = useState<{ done: number; total: number } | null>(null)
+  useEffect(() => { setChecked(new Set()) }, [assignment, filter, search])
 
   useEffect(() => {
     if (!focusId) return
@@ -47,10 +55,44 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
   }, [inAssignment, filter, search])
 
   const reviewCount = inAssignment.filter(s => s.status === 'review').length
+  const shown = filtered.slice(0, limit)
+  const checkedShown = shown.filter(s => checked.has(s.id))
+  const allShownChecked = shown.length > 0 && checkedShown.length === shown.length
+  const headerBox = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (headerBox.current) headerBox.current.indeterminate = checkedShown.length > 0 && !allShownChecked
+  }, [checkedShown.length, allShownChecked])
+
+  function toggle(id: string) {
+    setChecked(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function deleteChecked() {
+    const ids = checkedShown.map(s => s.id)
+    setDeleting({ done: 0, total: ids.length })
+    let ok = 0
+    for (const id of ids) {
+      try { await deleteSubmission(id); ok++ } catch { /* reported below */ }
+      setDeleting({ done: ok, total: ids.length })
+    }
+    setDeleting(null)
+    setChecked(new Set())
+    if (selectedId && ids.includes(selectedId)) setSelectedId(null)
+    if (ok === ids.length) notify(`${ok} submission${ok === 1 ? '' : 's'} deleted.`)
+    else notify(`${ok} of ${ids.length} submissions deleted. The rest could not be deleted; try again.`, 'error')
+  }
   const selected = submissions.find(s => s.id === selectedId) ?? null
   const people = usePeople(filtered.slice(0, limit).flatMap(s => [s.gradedBy, s.approvedBy ?? '']).filter(x => x && x !== 'AI' && x !== '—'))
 
-  const highConfidence = inAssignment.filter(s => s.status === 'review' && (s.confidence ?? 0) >= settings.threshold && !s.similarity && s.criteria.length)
+  // Bulk approve only grades with nothing to check: the check runs agreed, the reply was in the trained
+  // format, and the grade waits only for sign-off (not for OCR, truncation or similarity).
+  const highConfidence = inAssignment.filter(s => s.status === 'review' && passedConsistency(s.consistency) && !s.formatIssues?.length
+    && !s.similarity && s.criteria.length && s.flagReason === AWAITING_SIGNOFF)
 
   async function approve(s: Submission) {
     await saveSubmission({ ...s, status: 'graded', flagReason: '', approvedBy: me.id, approvedAt: Date.now() })
@@ -77,7 +119,7 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
         </div>
         <div className="flex flex-wrap gap-2">
           {canApprove && highConfidence.length > 0 && (
-            <Button kind="secondary" size="sm" onClick={approveAll}>Approve {highConfidence.length} above {settings.threshold}% confidence</Button>
+            <Button kind="secondary" size="sm" onClick={approveAll}>Approve {highConfidence.length} whose check runs agreed</Button>
           )}
           <AssignmentPicker id="subs-assignment" value={assignment} onChange={a => { setAssignment(a); setSelectedId(null) }} />
         </div>
@@ -119,6 +161,19 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 items-start">
         {/* Table */}
         <Card className="lg:col-span-3 overflow-hidden">
+          {canDelete && (checkedShown.length > 0 || deleting) && (
+            <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-b" style={{ borderColor: 'var(--border)', background: 'rgba(59,111,255,0.06)' }}>
+              <span className="text-sm" style={{ color: 'var(--foreground)' }}>
+                {deleting ? `Deleting ${deleting.done} of ${deleting.total}…` : `${checkedShown.length} selected`}
+              </span>
+              {!deleting && (
+                <>
+                  <Button kind="danger" size="sm" onClick={() => setConfirmBulk(true)}>Delete {checkedShown.length}</Button>
+                  <Button kind="ghost" size="sm" onClick={() => setChecked(new Set())}>Clear selection</Button>
+                </>
+              )}
+            </div>
+          )}
           {inAssignment.length === 0 ? (
             <Empty title={`No submissions for ${assignment}`} body="Graded files appear here as soon as a batch finishes. Everyone on the course team sees the same list." />
           ) : filtered.length === 0 ? (
@@ -128,13 +183,27 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
               <table className="w-full text-sm min-w-[520px]">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                    {canDelete && (
+                      <th className="pl-4 pr-1 py-3 w-8">
+                        <input
+                          ref={headerBox}
+                          type="checkbox"
+                          aria-label={allShownChecked ? 'Unselect all' : `Select all ${shown.length} shown`}
+                          title={allShownChecked ? 'Unselect all' : `Select all ${shown.length} shown`}
+                          checked={allShownChecked}
+                          disabled={!!deleting}
+                          onChange={() => setChecked(allShownChecked ? new Set() : new Set(shown.map(s => s.id)))}
+                          className="cursor-pointer"
+                        />
+                      </th>
+                    )}
                     {['Student', 'Score', 'Model reply', 'Status', 'By'].map(h => (
                       <th key={h} className="px-4 py-3 text-left mono text-[10px] uppercase tracking-widest font-normal" style={{ color: 'var(--muted-foreground)' }}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.slice(0, limit).map((s, i, arr) => {
+                  {shown.map((s, i, arr) => {
                     const isSel = s.id === selectedId
                     return (
                       <tr
@@ -150,6 +219,18 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
                           boxShadow: isSel ? 'inset 2px 0 0 var(--primary)' : 'none',
                         }}
                       >
+                        {canDelete && (
+                          <td className="pl-4 pr-1 py-3 w-8" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${s.student} (${s.file})`}
+                              checked={checked.has(s.id)}
+                              disabled={!!deleting}
+                              onChange={() => toggle(s.id)}
+                              className="cursor-pointer"
+                            />
+                          </td>
+                        )}
                         <td className="px-4 py-3 max-w-[220px]">
                           <div className="truncate" style={{ color: 'var(--foreground)' }}>{s.student}</div>
                           <div className="mono text-[10px] truncate" style={{ color: 'var(--muted-foreground)' }}>{s.studentId || s.file}</div>
@@ -158,15 +239,19 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
                           {s.score !== null ? `${fmtScore(s.score)}/${s.total}` : '—'}
                         </td>
                         <td className="px-4 py-3">
-                          {s.confidence !== null ? (
+                          {s.modelReply !== undefined ? (
                             <div className="flex items-center gap-2">
-                              <div className="w-12"><Bar value={s.confidence} color={confColor(s.confidence)} /></div>
-                              <span className="mono text-[10px]" style={{ color: confColor(s.confidence) }}>{s.confidence}%</span>
+                              {s.formatIssues?.length
+                                ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title={s.formatIssues.join('; ')}>⚠ check</span>
+                                : <span className="mono text-[10px]" style={{ color: '#22c55e' }}>✓ ok</span>}
+                              {s.consistency?.requested ? (
+                                s.consistency.readable < 2
+                                  ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title="Too few check runs could be read">runs ?</span>
+                                  : s.consistency.disagreeing.length
+                                    ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title={`Check runs disagree on ${s.consistency.disagreeing.join(', ')}`}>runs ≠ {s.consistency.disagreeing.join(' ')}</span>
+                                    : <span className="mono text-[10px]" style={{ color: '#22c55e' }} title={`${s.consistency.readable} check runs agreed`}>runs =</span>
+                              ) : null}
                             </div>
-                          ) : s.modelReply !== undefined ? (
-                            s.formatIssues?.length
-                              ? <span className="mono text-[10px]" style={{ color: '#f59e0b' }} title={s.formatIssues.join('; ')}>⚠ check</span>
-                              : <span className="mono text-[10px]" style={{ color: '#22c55e' }}>✓ ok</span>
                           ) : <span className="mono text-xs" style={{ color: 'var(--muted-foreground)' }}>—</span>}
                         </td>
                         <td className="px-4 py-3">
@@ -220,7 +305,7 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
 
                 {selected.confidence !== null && (
                   <div className="rounded p-3" style={{ background: 'var(--secondary)' }}>
-                    <Label className="mb-2">AI Confidence</Label>
+                    <Label className="mb-2">Check-run agreement</Label>
                     <div className="flex items-center gap-3">
                       <Bar value={selected.confidence} color={confColor(selected.confidence)} height={8} />
                       <span className="mono text-sm" style={{ color: confColor(selected.confidence) }}>{selected.confidence}%</span>
@@ -257,6 +342,22 @@ export default function Submissions({ focusId, clearFocus }: { focusId: string |
       </div>
 
       <ReviewModal id={reviewId} onClose={() => setReviewId(null)} />
+      <Confirm
+        open={confirmBulk}
+        onClose={() => setConfirmBulk(false)}
+        danger
+        title={`Delete ${checkedShown.length} submission${checkedShown.length === 1 ? '' : 's'}?`}
+        body={<>
+          These files and their grades will be removed for everyone
+          {checkedShown.some(s => s.status === 'pending') ? ', and any that are still queued won\'t be graded' : ''}.
+          This can't be undone.
+          <ul className="mt-3 mono text-[11px] max-h-40 overflow-y-auto">
+            {checkedShown.map(s => <li key={s.id} className="truncate">{s.file}{s.score !== null ? ` · ${fmtScore(s.score)}/${s.total}` : ''}</li>)}
+          </ul>
+        </>}
+        confirmLabel={`Delete ${checkedShown.length}`}
+        onConfirm={() => { void deleteChecked() }}
+      />
     </div>
   )
 }

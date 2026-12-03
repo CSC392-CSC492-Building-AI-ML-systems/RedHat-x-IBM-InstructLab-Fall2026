@@ -20,6 +20,7 @@
     "model:stop": "bash scripts/fir.sh stop",
     "model:why": "bash scripts/fir.sh why",
     "mock-model": "python3 scripts/mock-model.py 8001 local-key",
+    "export:prompts": "tsx scripts/export-app-prompts.ts",
     "test:trained": "esbuild scripts/trained-cli.ts --bundle --platform=node --format=esm --outfile=dist-server/trained-cli.mjs --log-level=warning && python3 scripts/test_trained.py"
   },
   "dependencies": {

@@ -7,6 +7,7 @@ import { parseCSV } from '../lib/format'
 import { readText } from '../lib/files'
 import { matchRoster } from '../lib/grading'
 import { TRAINED_SYSTEM_PROMPT } from '../lib/trained'
+import { passedConsistency } from '../lib/consistency'
 import { useAssignments } from './assignments'
 import { Avatar, Button, Checkbox, Confirm, Notice, Spinner } from './ui'
 
@@ -93,7 +94,9 @@ export default function Settings() {
     const checked = ai.filter(s => s.modelReply !== undefined)
     const formatOk = checked.length ? Math.round((checked.filter(s => !s.formatIssues?.length).length / checked.length) * 100) : null
     const agreement = reviewed.length ? Math.round(((reviewed.length - overridden.length) / reviewed.length) * 100) : null
-    return { ai: ai.length, formatOk, checked: checked.length, agreement, overridden: overridden.length, reviewed: reviewed.length }
+    const consistent = ai.filter(s => s.consistency?.requested)
+    const runsAgree = consistent.length ? Math.round((consistent.filter(s => passedConsistency(s.consistency)).length / consistent.length) * 100) : null
+    return { ai: ai.length, formatOk, checked: checked.length, agreement, overridden: overridden.length, reviewed: reviewed.length, runsAgree, consistent: consistent.length }
   }, [submissions])
 
   const fieldsDisabled = !editable
@@ -175,7 +178,7 @@ export default function Settings() {
 
           <Section title="Review">
             <div className="text-xs leading-relaxed" style={{ color: 'var(--muted-foreground)' }}>
-              A grade always goes to review when the model's reply doesn't check out (a criterion missing or repeated, points that don't match the level, a total that doesn't add up), when a file was cut to fit, or when it was read by OCR.
+              A grade always goes to review when the model's reply doesn't check out (a criterion missing or repeated, points that don't match the level, a total that doesn't add up), when its check runs disagree (see Consistency Check), when a file was cut to fit, or when it was read by OCR.
             </div>
             <div>
               <Checkbox id="s-auto" checked={form.autoApprove} disabled={fieldsDisabled} onChange={v => set('autoApprove', v)} label="Approve the other grades automatically (off: a TA signs off every grade)" />
@@ -184,6 +187,33 @@ export default function Settings() {
             </div>
             <div className="max-w-xs">
               <Field id="s-minutes" label="Manual grading time (for Time Saved)" value={String(form.minutesPerManualGrade)} onChange={v => set('minutesPerManualGrade', Math.max(0, Number(v.replace(/[^\d.]/g, '')) || 0))} disabled={fieldsDisabled} suffix="min / submission" />
+            </div>
+          </Section>
+
+          <Section title="Consistency Check">
+            <div className="text-xs leading-relaxed" style={{ color: 'var(--muted-foreground)' }}>
+              The grade you see is the model's temperature-0 answer. Alongside it, the model grades the file a few more times with a little randomness. When those check runs give a criterion different levels, the grade goes to review: disagreement means the model is unsure. Agreement is no proof of a correct grade, since a model can repeat the same mistake every time.
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field id="s-check-runs" label="Check runs per file" value={String(form.checkRuns)} onChange={v => set('checkRuns', Math.max(0, Math.min(10, Number(v.replace(/\D/g, '')) || 0)))} disabled={fieldsDisabled} suffix="runs" />
+              <div>
+                <div className="flex justify-between mono text-[10px] uppercase tracking-widest mb-1" style={{ color: 'var(--muted-foreground)' }}>
+                  <label htmlFor="s-check-temp">Temperature</label>
+                  <span style={{ color: 'var(--foreground)' }}>{form.checkTemperature.toFixed(2)}</span>
+                </div>
+                <input id="s-check-temp" type="range" min={0.05} max={1.5} step={0.05} value={form.checkTemperature} disabled={fieldsDisabled || form.checkRuns === 0} onChange={e => set('checkTemperature', Number(e.target.value))} className="w-full accent-[var(--primary)]" />
+              </div>
+              <Field id="s-check-seed" label="First seed" value={String(form.checkSeedBase)} onChange={v => set('checkSeedBase', Number(v.replace(/\D/g, '')) || 0)} disabled={fieldsDisabled || form.checkRuns === 0} />
+            </div>
+            <div>
+              <label htmlFor="s-check-rule" className="mono text-[10px] uppercase tracking-widest block mb-1" style={{ color: 'var(--muted-foreground)' }}>Flag a criterion when</label>
+              <select id="s-check-rule" value={form.flagRule} disabled={fieldsDisabled || form.checkRuns === 0} onChange={e => set('flagRule', e.target.value === 'lenient' ? 'lenient' : 'strict')} className="w-full max-w-md px-3 py-2 text-sm rounded outline-none" style={inputStyle(fieldsDisabled || form.checkRuns === 0)}>
+                <option value="strict">Any check run differs (strict)</option>
+                <option value="lenient">The most common level has 3 or fewer of the runs (lenient)</option>
+              </select>
+            </div>
+            <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted-foreground)' }}>
+              0 runs turns the check off. Each run costs about one more answer of GPU time. The defaults (5 runs, temperature 0.3, seeds from 301, strict) come from the team's Group B experiment, which used the evaluation prompt rather than GradeAI's. They are provisional until that experiment is repeated on GradeAI's prompt. Changes apply to files uploaded afterwards.
             </div>
           </Section>
 
@@ -220,6 +250,7 @@ export default function Settings() {
                 { label: 'Status', value: model.online ? `Online${model.slurmJobId ? ` · job ${model.slurmJobId}` : ''}` : 'Offline' },
                 { label: 'AI-graded submissions', value: String(stats.ai) },
                 { label: 'Replies in trained format', value: stats.formatOk === null ? '—' : `${stats.formatOk}% of ${stats.checked}` },
+                { label: 'Check runs agreed', value: stats.runsAgree === null ? '—' : `${stats.runsAgree}% of ${stats.consistent}` },
                 { label: 'TA agreement', value: stats.agreement === null ? '—' : `${stats.agreement}% of ${stats.reviewed}` },
                 { label: 'Scores overridden', value: String(stats.overridden) },
               ].map(r => (

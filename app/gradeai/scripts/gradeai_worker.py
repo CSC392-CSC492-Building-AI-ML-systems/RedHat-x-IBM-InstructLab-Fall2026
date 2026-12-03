@@ -14,7 +14,8 @@ Environment (npm run model:connect sets these; extra settings can go in .env):
   VLLM_API_KEY           key of the current model job
   MODEL_NAME             name the model job serves
   FIR_JOB_ID, FIR_NODE, FIR_JOB_END   the Fir job (end as Unix seconds), shown in GradeAI
-  WORKER_CONCURRENCY     files graded at once (default 8)
+  WORKER_CONCURRENCY     files graded at once (default 8). With the consistency check on, each file
+                         is 1 + check-run requests (6 with the defaults), sent to vLLM together.
   JSON_MODE              json_schema | guided_json | none  (default json_schema; used only to read rubric documents,
                          since grades come back in the trained Markdown format)
   ENABLE_THINKING        true to let Qwen3-family models reason before answering (default false)
@@ -34,7 +35,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SERVER = os.environ["GRADEAI_URL"].rstrip("/")
 TOKEN = os.environ["GRADEAI_WORKER_TOKEN"]
 VLLM = os.environ.get("VLLM_URL", "http://127.0.0.1:8000/v1").rstrip("/")
@@ -122,14 +123,18 @@ def is_connection_error(e):
     return isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout)) and not isinstance(e, urllib.error.HTTPError)
 
 
-def chat(task, structured=True):
+def chat(task, structured=True, temperature=None, seed=None):
+    """One chat completion. Returns (reply text, finish_reason)."""
     body = {
         "model": MODEL,
         "messages": task["messages"],
-        "temperature": task.get("temperature", 0),
+        "temperature": task.get("temperature", 0) if temperature is None else temperature,
         "max_tokens": task.get("max_tokens", 1500),
         "chat_template_kwargs": {"enable_thinking": ENABLE_THINKING},
     }
+    if seed is not None:
+        body["seed"] = int(seed)
+        body["top_p"] = 1
     if ENABLE_THINKING:
         body["max_tokens"] = body["max_tokens"] + 4000  # room for the reasoning before the JSON
     if structured and task.get("json_schema") and JSON_MODE == "json_schema":
@@ -138,7 +143,18 @@ def chat(task, structured=True):
         body["guided_json"] = task["json_schema"]
     headers = {"Authorization": f"Bearer {VLLM_KEY}"} if VLLM_KEY else None
     r = http_json("POST", f"{VLLM}/chat/completions", body, headers, timeout=900)
-    return r["choices"][0]["message"]["content"] or ""
+    choice = r["choices"][0]
+    return choice["message"]["content"] or "", choice.get("finish_reason")
+
+
+def check_run(task, temperature, seed):
+    """One consistency-check run: the same messages, sampled at `temperature` with a fixed seed.
+    A failed run comes back as "" and never fails the file; the server leaves it out."""
+    try:
+        return chat(task, structured=False, temperature=temperature, seed=seed)[0]
+    except Exception as e:
+        log(f"check run seed {seed} for {task['id']} failed: {str(e)[:120]}")
+        return ""
 
 
 def post_result(body):
@@ -155,18 +171,30 @@ def post_result(body):
 def run_task(task):
     global active
     started = time.time()
+    check = task.get("check") if task.get("kind") == "grade" else None
+    checks_pool = None
     try:
+        checks = []
+        if check and int(check.get("runs", 0)) > 0:
+            # Check runs go to vLLM at the same time as the main request, which it batches.
+            seeds = [int(check.get("seedBase", 301)) + i for i in range(int(check["runs"]))]
+            checks_pool = ThreadPoolExecutor(max_workers=len(seeds))
+            checks = [checks_pool.submit(check_run, task, float(check.get("temperature", 0.3)), sd) for sd in seeds]
         try:
-            content = chat(task, structured=True)
+            content, finish = chat(task, structured=True)
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:500]
             if e.code == 400 and JSON_MODE != "none" and "context" not in detail.lower():
                 log(f"structured output refused ({detail[:120]}); retrying without it")
-                content = chat(task, structured=False)
+                content, finish = chat(task, structured=False)
             else:
                 raise RuntimeError(f"vLLM HTTP {e.code}: {detail}")
-        post_result({"id": task["id"], "ok": True, "content": content, "model": MODEL})
-        log(f"done {task['kind']} {task['id']} in {time.time() - started:.1f}s")
+        body = {"id": task["id"], "ok": True, "content": content, "finish_reason": finish, "model": MODEL}
+        if check:
+            body["checks"] = [f.result() for f in checks]
+        post_result(body)
+        n_ok = sum(1 for c in body.get("checks", []) if c)
+        log(f"done {task['kind']} {task['id']} in {time.time() - started:.1f}s" + (f" ({n_ok}/{len(checks)} check runs)" if check else ""))
     except Exception as e:
         if is_connection_error(e):
             # The model is unreachable, not the file's fault: hand it back and pause.
@@ -183,6 +211,8 @@ def run_task(task):
         log(f"failed {task['id']}: {msg[:200]}")
         post_result({"id": task["id"], "ok": False, "error": msg[:1000], "model": MODEL})
     finally:
+        if checks_pool:
+            checks_pool.shutdown(wait=False, cancel_futures=True)
         with active_lock:
             active -= 1
 
