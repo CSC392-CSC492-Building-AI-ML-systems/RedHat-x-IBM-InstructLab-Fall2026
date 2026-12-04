@@ -27,9 +27,9 @@ Model files, generated data and Python environments are too large for git. They'
 ## Privacy disclaimer
 A central theme in this project is data privacy and local ownership. However, one may find that the web app included in `app/gradeai` has an option to run OCR through Gemini, which is an external LLM. 
 
-This was an intentional shortcut. The app is a minimal prototype UI built to showcase the model we fine-tuned and the findings of our investigation. Using Gemini for OCR was a shortcut that let us build an efficient prototype.
+This was an intentional shortcut. The app is a minimal prototype UI built to showcase the model we fine-tuned and the findings of our investigation. Using Gemini for OCR was a shortcut that let us build an efficient prototype. This approach allowed for better scans of mathematical notation than the default Tesseract OCR, resulting in a more accurate test of our core model.
 
-A production version of this project would not need Gemini. The Qwen3.8-27B model we already use is a vision-language model, so the same deployment could transcribe handwritten scans. No student data would leave the institution's infrastructure.
+A production version of this project would not need Gemini. The Qwen3.8-27B model we already use is a vision-language model, so the same deployment could transcribe handwritten scans of mathematical notation. No student data would leave the institution's infrastructure.
 
 For what it's worth, the Gemini API in use is on the paid billing tier. Google's Terms of Service guarantees that Google will not use data input through this API for training, although Google may still store the data.
 
