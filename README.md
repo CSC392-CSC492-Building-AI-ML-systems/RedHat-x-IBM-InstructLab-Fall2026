@@ -10,7 +10,7 @@ Red Hat × IBM InstructLab project, Fall 2026.
 | --- | --- | --- |
 | `env/` | Python environments | M1 |
 | `jobs/` | Scripts for running work on the cluster | M1, M6, M7 |
-| `rubrics/` | Grading rubrics | M1 |
+| `data/rubrics/` | Grading rubrics | M1 |
 | `taxonomy/` | InstructLab taxonomy | M3 |
 | `data/` | Synthetic training data | M4 |
 | `test_set/` | Test set | M5 |

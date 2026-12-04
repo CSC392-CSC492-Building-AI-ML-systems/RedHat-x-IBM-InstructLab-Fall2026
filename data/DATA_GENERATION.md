@@ -1,6 +1,6 @@
 # Generating synthetic data on Fir
 
-How to run `ilab data generate` on Fir with our Qwen model as the teacher. Read [`fir-guide.md`](fir-guide.md) first for logging in and the team folder.
+How to run `ilab data generate` on Fir with our Qwen model as the teacher. Read [`fir-guide.md`](../docs/fir-guide.md) first for logging in and the team folder.
 
 How it works: Qwen runs on a GPU as a server (vLLM), and ilab sends its generation requests to that server. ilab itself runs in the CPU-only `env/ilab` environment.
 

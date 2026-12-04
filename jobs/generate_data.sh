@@ -30,7 +30,7 @@
 # To change the time limit:  sbatch --time=12:00:00 jobs/generate_data.sh ...
 # To avoid known bad nodes:  sbatch --exclude=fc10518,fc10515 jobs/generate_data.sh ...
 #
-# Before the first run, do the one-time docling setup in docs/data-generation.md.
+# Before the first run, do the one-time docling setup in data/DATA_GENERATION.md.
 # Progress:  tail -f ~/sdg-<jobid>.log      (this script)
 #            tail -f <OUT>/vllm.log         (the teacher model)
 
@@ -111,12 +111,12 @@ if [ -n "$PIPELINE_DIR" ] && [ -f "$PIPELINE_DIR/CUSTOM_BLOCKS" ]; then
     echo "Review files for checking the answers: $GRADE_FIRST_REVIEW_DIR"
 fi
 if [ ! -f "$MODEL_PATH/config.json" ]; then
-    echo "ERROR: no model found at $MODEL_PATH (see docs/data-generation.md for downloading it)."
+    echo "ERROR: no model found at $MODEL_PATH (see data/DATA_GENERATION.md for downloading it)."
     exit 1
 fi
 DOCLING_CONFIG="$HOME/.local/share/instructlab/sdg/models/config.yaml"
 if [ ! -f "$DOCLING_CONFIG" ]; then
-    echo "ERROR: $DOCLING_CONFIG not found. Do the one-time docling setup in docs/data-generation.md first."
+    echo "ERROR: $DOCLING_CONFIG not found. Do the one-time docling setup in data/DATA_GENERATION.md first."
     exit 1
 fi
 
