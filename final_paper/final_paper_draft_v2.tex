@@ -211,10 +211,9 @@ No Qwen prompt template in \texttt{instructlab-sdg} & Qwen reasons aloud, and \t
 
 Our first fix kept InstructLab but changed how it runs (\file{tools/make_fixed_rubric_pipeline.py}). We kept every rubric exactly as written, asked the teacher for answers that were mostly flawed, gave it strict grading rules (\cref{app:prompts}), and removed the filter that dropped long proofs. A script (\file{tools/filter_skills.py}) then threw out grades whose points or totals did not add up, and checked regular expression grades by testing strings.
 
-This fixed the rubric, but not the grades. The teacher was still far too lenient, and a filter can only catch grades that contradict themselves, not grades that are consistent but wrong. In the largest set it graded (v6, 2,083 answers, teacher \ph{Qwen3-30B-A3B-Instruct-2507}), 61.6\% of the answers got full marks and only 2.4\% of criteria were at \lvl{none}, against 16.7\% and 19.4\% in our seeds (\cref{fig:dist}). If the teacher cannot grade the answers reliably, its grades cannot be used as training labels. That is why we moved to grade-first generation, where code chooses the grade before the answer is written. This also puts the mix of grades under our control. We planned for about 20\% of answers to be fully correct, and the grade-first data has 21.7\% with full marks, close to the 16.7\% in our seeds (\cref{fig:dist}).
+This fixed the rubric, but not the grades. The teacher was still far too lenient, and a filter can only catch grades that contradict themselves, not grades that are consistent but wrong. In the largest set it graded (v6, 2,083 answers, teacher Qwen3-30B-A3B-Instruct-2507~\cite{qwen330b}), 61.6\% of the answers got full marks and only 2.4\% of criteria were at \lvl{none}, against 16.7\% and 19.4\% in our seeds (\cref{fig:dist}). If the teacher cannot grade the answers reliably, its grades cannot be used as training labels. That is why we moved to grade-first generation, where code chooses the grade before the answer is written. This also puts the mix of grades under our control. We planned for about 20\% of answers to be fully correct, and the grade-first data has 21.7\% with full marks, close to the 16.7\% in our seeds (\cref{fig:dist}).
 % Source: stats.json of data/combined/qwen3-30b-v6 (tools/data_stats.py) and its seeds block.
-% v5/v6 teacher: folder names data/combined/qwen3-30b-v5 and -v6.
-\todo{}{Confirm the v5/v6 teacher from the \texttt{Teacher:} line of their generation logs, cite its model card and remove the \texttt{\textbackslash ph}.}
+% v5/v6 teacher: folder names data/combined/qwen3-30b-v5 and -v6 and data/generated/qwen3-30b-instruct-2507; confirmed by Raynard (3 Dec).
 
 \begin{figure*}[t]
 \centering
@@ -332,12 +331,17 @@ The model is trained to write the seeds' format. That is a \texttt{**Grade:**} l
 \subsection{Which Grades Go to a TA}
 The app sends the model the same prompt format it saw in training, so the model returns a level, points and a short reason for each criterion. A grade is flagged for review when the reply cannot be fully read, when repeated runs of the model disagree on a criterion (\cref{sec:sc}), when the submission was cut to fit the model's input, or when its text came from OCR. In each of these cases the grade is more likely to be wrong, either because the model is unsure or because it may not have seen the answer correctly. By default every grade still waits for a TA, but the TA can approve all unflagged grades in one step and spend their time on the flagged ones. The review screen shows the submission beside the rubric with the model's levels and reasons, and the TA approves or changes the grade. A changed grade is logged with both the model's score and the TA's score.
 % Source: app/gradeai/server/queue.ts (flag reasons), src/lib/consistency.ts, README "Review" and "Consistency check", src/components/ReviewModal.tsx (override log).
-\todo{}{Add a screenshot of the review screen (\file{figures/dashboard.png}).}
+\Cref{fig:review} shows the review screen for a flagged grade.
 
-% \begin{figure}[t]\centering
-%   \includegraphics[width=0.9\linewidth]{figures/dashboard.png}
-%   \caption{TA review screen in \gradeai{}.}\label{fig:dashboard}
-% \end{figure}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/review_screen.png}
+\caption{The \gradeai{} review screen for a flagged grade. The five check runs disagree on the first criterion (full, partial, full, partial, partial), so the grade waits for a TA. Each criterion shows the model's level, its points and its reason, which the TA can change before approving. The screenshot was taken with the app's stand-in model (\file{app/gradeai/scripts/mock-model.py}), so the reasons are placeholders.}
+\label{fig:review}
+\Description{Screenshot of the GradeAI review window. A banner says the check runs disagree on criterion C1, and each criterion has a level menu, a points box and a reason.}
+% Source: app/gradeai/docs/images/guide/06-review-check-runs.png.
+\end{figure}
+\todo{}{This screenshot uses the mock model, so its reasons say ``Mock reason for C1''. Replace it with one from the trained model on Fir if there is time, and drop the last sentence of the caption.}
 
 \subsection{Flagging Inconsistent Grades Across Runs}\label{sec:sc}
 If the model gives different grades to the same answer on different runs, it is unsure, so that answer is a good one for a TA to check. To test this, we graded each of the 101 submissions in Group B five times with the \gradeai{} adapter (V2) at each of four temperatures (0, 0.3, 0.5 and 0.7). Higher temperatures allow more variation in the model's responses. For each submission, we kept the prompt fixed and used a different random seed for each of the five runs at a given temperature. We kept the original grade from the evaluation at temperature 0 and used the repeated runs to decide whether the submission needed TA review.
@@ -445,7 +449,7 @@ Knowledge adapter (V1) & 75.2 (0.733) & 77.5 (0.755) & 100 / 100\\
 \end{tabular}
 % Sonnet: local runs 20261128-052918_sonnet (A) and 20261128-045635_sonnet (B) from eval/import_grader.py,
 % compared with compare.py --reference in ~/scratch/gradeai-eval/compare/20261128-052920_compare (A) and 20261128-050538_compare (B).
-% Source (Fir, /scratch/halper33/gradeai-eval/<job>/compare/): base and V2 from jobs 4702161 (Group A) and 6126071 (Group B v4);
+% Source (Fir, ~/scratch/gradeai-eval/<job>/compare/): base and V2 from jobs 4702161 (Group A) and 6126071 (Group B v4);
 % V1 from jobs 6466682 (A) and 6466683 (B). The base model's scores vary slightly between runs (Group A QWK 0.872--0.879, Group B 88.0--88.6\%).
 % TODO [Training lead]: copy these compare.md/compare.json files into results/.
 \end{table*}
@@ -541,7 +545,7 @@ Grading stage only, no stage~1 (V4) & 95.3 & 90.4\\
 \textbf{\gradeai{}}: knowledge then grading stage (V2) & \textbf{95.3} & \textbf{91.4}\\
 \bottomrule
 \end{tabular}
-% Source (Fir, /scratch/halper33/gradeai-eval/<job>/compare/): V1 jobs 6466682 (A) and 6466683 (B);
+% Source (Fir, ~/scratch/gradeai-eval/<job>/compare/): V1 jobs 6466682 (A) and 6466683 (B);
 % V4 jobs 6466685 (A) and 6466686 (B), adapter models/adapters/stage2_nostage1_2026-11-26;
 % V2 Group B v4 from jobs 6126071--6126077. TODO [Training lead]: copy the compare.md/compare.json files into results/.
 % The base model's Group B score varies from 88.0 to 88.6 between runs; 88.0 is shown.
@@ -749,10 +753,12 @@ Hunter Lightman, Vineet Kosaraju, Yura Burda, Harri Edwards, Bowen Baker, Teddy 
 \newblock Let's verify step by step.
 \newblock In \emph{International Conference on Learning Representations (ICLR)}, 2024.
 
-\bibitem[Liu(2026)]{liu_notes}
+\bibitem[Liu(2022)]{liu_notes}
 David Liu (with UTM edits by Daniel Zingaro).
 \newblock \emph{Introduction to the Theory of Computation: Lecture Notes and Exercises for CSC236}.
-\newblock University of Toronto. \todo{}{year/edition and link}
+\newblock Department of Computer Science, University of Toronto, UTM edition, 2022.
+\newblock Original notes: \url{https://www.cs.toronto.edu/~david/course-notes/csc236.pdf}.
+\todo{}{Check: the year is the date of the UTM edition PDF in \file{knowledge-docs/} (Sept 2022), which has no edition number. The link is to Liu's original notes, since the UTM edition does not seem to be online. Swap in the course page link if there is one.}
 
 \bibitem[Mahinpei et~al.(2026)]{mahinpei2026tas}
 Romina Mahinpei, Sofiia Druchyna, and Manoel Horta~Ribeiro.
@@ -764,10 +770,16 @@ Raja Parasuraman and Dietrich H. Manzey.
 \newblock Complacency and bias in human use of automation: An attentional integration.
 \newblock \emph{Human Factors}, 52(3):381--410, 2010.
 
+\bibitem[Qwen Team(2025)]{qwen330b}
+Qwen Team.
+\newblock {Qwen3-30B-A3B-Instruct-2507} model card, 2025. Apache 2.0 license.
+\newblock \url{https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507}.
+
 \bibitem[Qwen Team(2026)]{qwen38}
 Qwen Team.
-\newblock {Qwen3.8-27B} model card.
-\newblock \todo{}{add the model card URL and release date}
+\newblock {Qwen3.8-27B} model card, 2026. Apache 2.0 license.
+\newblock \url{https://huggingface.co/Qwen/Qwen3.8-27B}.
+\todo{}{Check the date: Hugging Face shows the repository was created on 5 Aug 2026, and a third-party blog gives the public release as 14 Aug 2026. Add a day if the team wants one.}
 
 \bibitem[Shumailov et~al.(2024)]{shumailov2024collapse}
 Ilia Shumailov, Zakhar Shumaylov, Yiren Zhao, Nicolas Papernot, Ross Anderson, and Yarin Gal.
