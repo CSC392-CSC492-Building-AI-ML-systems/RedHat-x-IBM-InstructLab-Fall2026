@@ -8,6 +8,7 @@ root.
 | `rubrics.py` | Builds grading seed contexts from the rubric files in `data/rubrics/`, and checks the grading seeds | After editing a rubric or a grading `qna.yaml`, and before data generation |
 | `convert_skill_yaml.py` | Converts skill `qna.yaml` files written in the knowledge format (`version: 3`, `questions_and_answers`) to ilab's skill format (`version: 2`) | When a skill file uses the knowledge layout and `ilab` rejects it |
 | `combine_sdg.py` | Joins the newest generation run of each topic into one knowledge file and one skills file, shuffled with a fixed seed | After `ilab data generate`, before training |
+| `data_stats.py` | Counts examples per topic and shows how the grades in a combined set (or one `.jsonl` file) are spread, and flags skew such as too many full marks. Writes `stats.json` | After `combine_sdg.py`, to check a data set before training |
 
 ## rubrics.py
 

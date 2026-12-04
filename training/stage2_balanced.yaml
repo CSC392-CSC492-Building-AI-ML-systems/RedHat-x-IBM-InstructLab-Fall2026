@@ -1,0 +1,25 @@
+# Settings for one LoRA fine-tuning run of Qwen3.8-27B.
+# For a new run, copy this file, change what you need, and give it a new output folder.
+
+base_model: models/Qwen3.8-27B
+data: data/generated/stage2_balanced_2026-11-06/train.jsonl
+output: models/adapters/stage2_balanced_2026-11-06
+# Leave empty to start a new adapter. For stage 2, put an adapter folder here
+# (like models/adapters/stage1_2026-10-28) to keep training it on the new data.
+start_from: models/adapters/stage1_2026-10-28
+
+# false trains on the full 16 bit model. true is QLoRA, which shrinks the
+# model to 4 bits and uses far less memory. Switch to true if it runs out of memory.
+load_in_4bit: false
+
+# Starting values from Unsloth's Qwen3.8 guide. We'll tune them after the first run.
+lora_rank: 16
+lora_alpha: 16
+# Some InstructLab examples are longer than 2048 tokens, so 4096 keeps their answers.
+max_seq_length: 4096
+epochs: 2
+learning_rate: 2.0e-4
+batch_size: 1
+gradient_accumulation_steps: 4
+seed: 3407
+save_steps: 200   # how often to save a checkpoint, so a stopped run can continue
