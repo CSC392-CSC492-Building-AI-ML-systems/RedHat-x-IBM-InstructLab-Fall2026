@@ -4,7 +4,6 @@ Background info on the topic.
 Compositional skills are intended for teaching a model to perform a task. This section is **performative**; that is, the emphasis is on what the model does rather than what it knows.
 
 Examples: Extract assumptions and conclusion from a user-supplied proof.
-- TODO: Make this an actual skill lol 
 
 Compositional skills are further divided into grounded and ungrounded skills:
 

@@ -17,7 +17,7 @@ Red Hat × IBM InstructLab project, Fall 2026.
 | `training/` | Fine-tuning settings | M6 |
 | `eval/` | Evaluation code | M7 |
 | `results/` | Evaluation results | M7 |
-| `app/` | Prototype interface | M8 |
+| `app/` | GradeAI grading app | M8 |
 | `docs/` | Setup guide and decisions | — |
 
 ## Not in git

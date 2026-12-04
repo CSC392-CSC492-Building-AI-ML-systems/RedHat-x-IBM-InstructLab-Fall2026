@@ -1,4 +1,4 @@
-Title of work: CSC236 tutorial solutions
-Link to work: <course page or repo link>
-License of the work: Course material used with permission of <professor name> on <date>
-Creator names: <instructors / TAs who wrote it>
+Title of work: Introduction to the Theory of Computation: Lecture Notes and Exercises for CSC236 (Induction chapter, pp. 9–28)
+Link to work: Not provided (the copy used is knowledge-docs/liu-theory-of-computation.pdf in this repository)
+License of the work: Not specified
+Creator names: David Liu and Daniel Zingaro (UTM edits)

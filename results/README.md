@@ -1,3 +1,3 @@
 # results
 
-Summaries of each evaluation run: how often the model agreed with our grades, how consistent it was, and how often it flagged a grade as uncertain. The numbers in the final paper come from these files. The full model outputs are on the cluster. Part of milestone 7.
+Evaluation results are not in git. `eval/run_eval.py` and `eval/compare.py` save each run's model outputs and scores on the cluster, by default under `~/scratch/gradeai-eval/` on Fir. See [`eval/README.md`](../eval/README.md) for how to run them. Part of milestone 7.

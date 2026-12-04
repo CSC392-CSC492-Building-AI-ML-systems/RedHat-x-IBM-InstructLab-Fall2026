@@ -1,4 +1,4 @@
 Title of work: David Liu Theory Of Computation
 Link to work: 
-License of the work: David Zingaro and David Liu
-Creator names: David Zingaro and David Liu
+License of the work: Daniel Zingaro and David Liu
+Creator names: Daniel Zingaro and David Liu
